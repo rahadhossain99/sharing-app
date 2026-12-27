@@ -31,9 +31,9 @@ android {
             val keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "jholok123"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "jholok"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "jholok123"
+                storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "jholok123"
+                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "jholok"
+                keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "jholok123"
             }
             enableV1Signing = true
             enableV2Signing = true
