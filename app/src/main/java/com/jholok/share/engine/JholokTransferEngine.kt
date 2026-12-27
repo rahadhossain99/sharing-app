@@ -1403,6 +1403,7 @@ class JholokTransferEngine(
         private const val PROGRESS_THROTTLE_NS = 100_000_000L
         private const val SPEED_RING_CAPACITY = 28
         private const val MAX_TEXT_DROPS = 40
+        private const val P2P_SHARED_TOKEN = "jholok-p2p-v1"
         private const val TOKEN_LENGTH = 8
     }
 }
