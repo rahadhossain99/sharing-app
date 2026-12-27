@@ -14,6 +14,7 @@ import com.jholok.share.model.ConnectionState
 import com.jholok.share.model.EngineSnapshot
 import com.jholok.share.model.FileCategory
 import com.jholok.share.model.NearbyPeer
+import com.jholok.share.model.IncomingConnectionRequest
 import com.jholok.share.model.PeerInfo
 import com.jholok.share.model.PickableFile
 import com.jholok.share.model.QrPayload
@@ -22,15 +23,18 @@ import com.jholok.share.model.TransferDirection
 import com.jholok.share.model.TransferItem
 import com.jholok.share.model.TransferStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -70,6 +74,18 @@ class JholokTransferEngine(
     val vault = TransferHistoryStore(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val radar = OfflineRadarDiscovery(appContext, scope)
+    private val wifiDirect = WifiDirectRadarEngine(
+        context = appContext,
+        scope = scope,
+        onGroupFormed = { isGroupOwner, groupOwnerIp ->
+            onWifiDirectGroupFormed(isGroupOwner, groupOwnerIp)
+        },
+        onGroupDisconnected = {
+            if (_state.value.connectedPeer?.mode == ConnectionMode.WIFI_DIRECT) {
+                disconnect()
+            }
+        }
+    )
 
     private val _state = MutableStateFlow(EngineSnapshot())
     val state: StateFlow<EngineSnapshot> = _state.asStateFlow()
@@ -92,6 +108,7 @@ class JholokTransferEngine(
     private var readerJob: Job? = null
     private var writerJob: Job? = null
     private var connectJob: Job? = null
+    @Volatile private var pendingApproval: CompletableDeferred<Boolean>? = null
     private var sendChannel: Channel<PickableFile>? = null
 
     init {
@@ -104,8 +121,16 @@ class JholokTransferEngine(
         }
         // Collect offline UDP radar peers
         scope.launch {
-            radar.peers.collect { peers ->
-                _state.update { it.copy(nearbyPeers = peers) }
+            combine(
+                radar.peers,
+                wifiDirect.peers,
+                wifiDirect.isWifiEnabled
+            ) { lanPeers, p2pPeers, wifiOn ->
+                Triple(lanPeers, p2pPeers, wifiOn)
+            }.collect { (lanPeers, p2pPeers, wifiOn) ->
+                val lanNames = lanPeers.map { it.deviceName.lowercase() }.toSet()
+                val merged = lanPeers + p2pPeers.filter { it.deviceName.lowercase() !in lanNames }
+                _state.update { it.copy(nearbyPeers = merged, isWifiEnabled = wifiOn) }
             }
         }
         // 1-second speed ring sampler for live Sparkline graph
@@ -221,16 +246,189 @@ class JholokTransferEngine(
         }
     }
 
+    fun startPureRadar(deviceName: String) {
+        val safeName = deviceName.trim().ifEmpty { Build.MODEL ?: "Android" }
+        connectJob?.cancel()
+        scope.launch {
+            sessionMutex.withLock {
+                teardownLocked(sendDisconnectFrame = false)
+                val wifiOn = wifiDirect.isWifiSwitchOn()
+                _state.update {
+                    it.copy(
+                        localDeviceName = safeName,
+                        connectionState = ConnectionState.WAITING_FOR_SCAN,
+                        localQrPayload = null,
+                        connectedPeer = null,
+                        isWifiEnabled = wifiOn,
+                        statusMessage = if (wifiOn) "অটো অফলাইন রাডার চালু আছে…" else null,
+                        errorMessage = null
+                    )
+                }
+
+                // Always start Wi-Fi Direct Radar (works even without any Wi-Fi router!)
+                wifiDirect.startDiscovery()
+
+                // Also start fast LAN TCP + UDP Radar if a local Wi-Fi/Hotspot IP is present
+                val localIp = networkHelper.getLocalIpv4Address()
+                if (!localIp.isNullOrBlank()) {
+                    try {
+                        val server = ServerSocket().apply {
+                            reuseAddress = true
+                            receiveBufferSize = SOCKET_BUFFER_BYTES
+                            bind(InetSocketAddress(0))
+                        }
+                        serverSocket = server
+                        val port = server.localPort
+                        val token = generateToken(TOKEN_LENGTH)
+                        currentMode = ConnectionMode.LAN
+                        radar.start(
+                            OfflineRadarDiscovery.AdvertisedBeacon(
+                                deviceName = safeName,
+                                ip = localIp,
+                                tcpPort = port,
+                                token = token,
+                                mode = ConnectionMode.LAN
+                            )
+                        )
+                        launchAcceptLoop(server, safeName, token, ConnectionMode.LAN)
+                    } catch (_: Exception) {
+                        // Wi-Fi Direct radar remains active even if LAN socket bind fails
+                    }
+                }
+            }
+        }
+    }
+
     fun connectToNearbyPeer(peer: NearbyPeer, localDeviceName: String) {
+        val safeName = localDeviceName.trim().ifEmpty { Build.MODEL ?: "Android" }
+        if (peer.mode == ConnectionMode.WIFI_DIRECT && !peer.macAddress.isNullOrBlank()) {
+            _state.update {
+                it.copy(
+                    localDeviceName = safeName,
+                    connectionState = ConnectionState.CONNECTING,
+                    statusMessage = "${peer.deviceName}-এ কানেকশন অনুরোধ পাঠানো হয়েছে… অন্য ফোনে এক্সেপ্ট করুন",
+                    errorMessage = null
+                )
+            }
+            wifiDirect.connectToPeer(
+                macAddress = peer.macAddress,
+                onInitiated = {
+                    _state.update {
+                        it.copy(statusMessage = "${peer.deviceName}-এ এক্সেপ্ট করার জন্য অপেক্ষা করছে…")
+                    }
+                },
+                onFailed = { err ->
+                    _state.update {
+                        it.copy(
+                            connectionState = ConnectionState.WAITING_FOR_SCAN,
+                            errorMessage = err,
+                            statusMessage = null
+                        )
+                    }
+                }
+            )
+            return
+        }
+
         val payload = QrPayload(
             version = 2,
-            mode = ConnectionMode.LAN, // Already on same subnet if seen via UDP radar
+            mode = ConnectionMode.LAN,
             ip = peer.ip,
             port = peer.port,
             token = peer.token,
             deviceName = peer.deviceName
         )
-        connectToPeer(payload, localDeviceName)
+        connectToPeer(payload, safeName)
+    }
+
+    private fun onWifiDirectGroupFormed(isGroupOwner: Boolean, groupOwnerIp: String) {
+        val localName = _state.value.localDeviceName.ifBlank { Build.MODEL ?: "Android" }
+        scope.launch {
+            if (_state.value.connectionState == ConnectionState.CONNECTED) return@launch
+            sessionMutex.withLock {
+                if (_state.value.connectionState == ConnectionState.CONNECTED) return@withLock
+                radar.stop()
+                safeCloseServer(serverSocket)
+                serverSocket = null
+                currentMode = ConnectionMode.WIFI_DIRECT
+                _state.update {
+                    it.copy(
+                        connectionState = ConnectionState.CONNECTING,
+                        statusMessage = "Wi-Fi Direct সুপার টানেল তৈরি হচ্ছে…",
+                        errorMessage = null
+                    )
+                }
+
+                if (isGroupOwner) {
+                    try {
+                        val server = ServerSocket().apply {
+                            reuseAddress = true
+                            receiveBufferSize = SOCKET_BUFFER_BYTES
+                            bind(InetSocketAddress(WifiDirectRadarEngine.P2P_TCP_PORT))
+                        }
+                        serverSocket = server
+                        launchAcceptLoop(server, localName, P2P_SHARED_TOKEN, ConnectionMode.WIFI_DIRECT)
+                    } catch (e: Exception) {
+                        _state.update {
+                            it.copy(
+                                connectionState = ConnectionState.WAITING_FOR_SCAN,
+                                errorMessage = "Wi-Fi Direct সার্ভার চালু হয়নি: ${e.message}"
+                            )
+                        }
+                    }
+                } else {
+                    var connectedSocket: Socket? = null
+                    for (attempt in 1..10) {
+                        delay(350L)
+                        try {
+                            val s = Socket()
+                            s.connect(InetSocketAddress(groupOwnerIp, WifiDirectRadarEngine.P2P_TCP_PORT), 3_000)
+                            connectedSocket = s
+                            break
+                        } catch (_: Exception) {
+                        }
+                    }
+                    val socket = connectedSocket
+                    if (socket == null) {
+                        _state.update {
+                            it.copy(
+                                connectionState = ConnectionState.WAITING_FOR_SCAN,
+                                errorMessage = "অন্য ফোনের সাথে Wi-Fi Direct টানেল যুক্ত হয়নি। আবার ট্যাপ করুন।"
+                            )
+                        }
+                        return@withLock
+                    }
+                    try {
+                        configureSocket(socket)
+                        val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), STREAM_BUFFER_BYTES))
+                        val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), STREAM_BUFFER_BYTES))
+                        writeHelloFrame(outStream, P2P_SHARED_TOKEN, localName)
+                        val magic = inStream.readInt()
+                        val frameType = inStream.readByte().toInt()
+                        val accepted = magic == PROTOCOL_MAGIC && frameType == FRAME_HELLO_ACK && inStream.readBoolean()
+                        val peerName = if (accepted) inStream.readUTF() else ""
+                        if (!accepted) {
+                            safeCloseSocket(socket)
+                            return@withLock
+                        }
+                        val peer = PeerInfo(
+                            deviceName = peerName.ifBlank { "অন্য Android ফোন" },
+                            ipAddress = groupOwnerIp,
+                            mode = ConnectionMode.WIFI_DIRECT
+                        )
+                        activateConnectedSessionLocked(socket, inStream, outStream, peer)
+                    } catch (e: Exception) {
+                        safeCloseSocket(socket)
+                        _state.update {
+                            it.copy(
+                                connectionState = ConnectionState.WAITING_FOR_SCAN,
+                                errorMessage = "সংযোগ ত্রুটি: ${e.message}"
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun startHosting(deviceName: String, useHotspot: Boolean) {
@@ -315,7 +513,7 @@ class JholokTransferEngine(
                                 it.copy(
                                     connectionState = ConnectionState.ERROR,
                                     localQrPayload = null,
-                                    errorMessage = "কোনো Wi-Fi পাওয়া যায়নি। অফলাইন হটস্পট মোড চালু করুন।",
+                                    errorMessage = "কোনো Wi-Fi বা হটস্পট চালু নেই। উপরে Wi-Fi অন করুন অথবা 'নতুন হটস্পট বানান' চাপুন।",
                                     statusMessage = null
                                 )
                             }
@@ -412,7 +610,7 @@ class JholokTransferEngine(
                     val peerName = inStream.readUTF()
                     if (!accepted) {
                         safeCloseSocket(socket)
-                        throw IOException("সেশন টোকেন মেলেনি। নতুন QR স্ক্যান করুন।")
+                        throw IOException("অন্য ফোন কানেকশন অনুরোধটি গ্রহণ করেনি বা সময় শেষ হয়েছে।")
                     }
 
                     val peer = PeerInfo(
@@ -466,6 +664,18 @@ class JholokTransferEngine(
         }
     }
 
+    fun acceptIncomingConnection() {
+        pendingApproval?.complete(true)
+        pendingApproval = null
+        _state.update { it.copy(incomingRequest = null) }
+    }
+
+    fun rejectIncomingConnection() {
+        pendingApproval?.complete(false)
+        pendingApproval = null
+        _state.update { it.copy(incomingRequest = null) }
+    }
+
     fun disconnect() {
         connectJob?.cancel()
         scope.launch {
@@ -509,20 +719,42 @@ class JholokTransferEngine(
 
                     val clientToken = inStream.readUTF()
                     val peerName = inStream.readUTF()
-                    val valid = clientToken == expectedToken
+                    val peerIp = client.inetAddress?.hostAddress ?: "Peer"
+                    val tokenValid = clientToken == expectedToken
+
+                    val approved = if (!tokenValid) {
+                        false
+                    } else if (mode == ConnectionMode.LAN) {
+                        val deferred = CompletableDeferred<Boolean>()
+                        pendingApproval?.complete(false)
+                        pendingApproval = deferred
+                        _state.update {
+                            it.copy(
+                                incomingRequest = IncomingConnectionRequest(
+                                    deviceName = peerName.ifBlank { "অন্য ফোন" },
+                                    ipAddress = peerIp,
+                                    mode = mode
+                                )
+                            )
+                        }
+                        val decision = withTimeoutOrNull(35_000L) { deferred.await() } ?: false
+                        pendingApproval = null
+                        _state.update { it.copy(incomingRequest = null) }
+                        decision
+                    } else {
+                        true
+                    }
 
                     outStream.writeInt(PROTOCOL_MAGIC)
                     outStream.writeByte(FRAME_HELLO_ACK)
-                    outStream.writeBoolean(valid)
+                    outStream.writeBoolean(approved)
                     outStream.writeUTF(localName)
                     outStream.flush()
 
-                    if (!valid) {
+                    if (!approved) {
                         safeCloseSocket(client)
                         continue
                     }
-
-                    val peerIp = client.inetAddress?.hostAddress ?: "Peer"
                     val peer = PeerInfo(
                         deviceName = peerName.ifBlank { "অন্য ফোন" },
                         ipAddress = peerIp,
@@ -931,6 +1163,7 @@ class JholokTransferEngine(
         serverSocket = null
 
         networkHelper.stopLocalOnlyHotspot()
+        wifiDirect.disconnectGroup()
         networkHelper.disconnectHotspotClient()
         TransferForegroundService.stop(appContext)
     }

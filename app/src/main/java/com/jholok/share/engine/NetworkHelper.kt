@@ -27,26 +27,93 @@ class NetworkHelper(context: Context) {
     private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
     private var clientNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
+    /**
+     * Multi-layer local IPv4 resolver that works reliably on Android 8..16
+     * (including Moto, Samsung, Xiaomi, Pixel) for BOTH Wi-Fi and System Hotspot.
+     */
     fun getLocalIpv4Address(): String? {
+        // Layer 1: ConnectivityManager LinkProperties (most reliable on Android 11-16)
+        getWifiIpFromConnectivityManager()?.let { return it }
+
+        // Layer 2: NetworkInterface scan (covers manual System Hotspot: ap0, swlan0, wlan1, softap, rndis)
+        getIpFromNetworkInterfaces(preferHotspotInterface = false)?.let { return it }
+
+        // Layer 3: Legacy WifiManager fallback
+        @Suppress("DEPRECATION")
+        return try {
+            val ipInt = wifiManager.connectionInfo?.ipAddress ?: 0
+            if (ipInt != 0) {
+                "${ipInt and 0xff}.${ipInt shr 8 and 0xff}.${ipInt shr 16 and 0xff}.${ipInt shr 24 and 0xff}"
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getWifiIpFromConnectivityManager(): String? {
+        return try {
+            val candidates = buildList {
+                connectivityManager.activeNetwork?.let { add(it) }
+                @Suppress("DEPRECATION")
+                connectivityManager.allNetworks.forEach { if (it !in this) add(it) }
+            }
+            for (net in candidates) {
+                val caps = connectivityManager.getNetworkCapabilities(net) ?: continue
+                val isLocalTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                if (!isLocalTransport) continue
+                val linkProps = connectivityManager.getLinkProperties(net) ?: continue
+                for (la in linkProps.linkAddresses) {
+                    val addr = la.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        val host = addr.hostAddress
+                        if (!host.isNullOrBlank()) return host
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getIpFromNetworkInterfaces(preferHotspotInterface: Boolean): String? {
         return try {
             val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
-            var fallbackIp: String? = null
+            var hotspotIp: String? = null
+            var wifiIp: String? = null
+            var siteLocalFallback: String? = null
 
             for (nif in interfaces) {
                 if (!nif.isUp || nif.isLoopback) continue
                 val name = nif.name.lowercase()
-                val isPreferred = name.startsWith("wlan") || name.startsWith("ap")
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") || name.startsWith("ppp")) {
+                    continue // Skip cellular/VPN interfaces
+                }
+                val isHotspotIf = name.startsWith("ap") ||
+                    name.startsWith("swlan") ||
+                    name.startsWith("softap") ||
+                    name == "wlan1" ||
+                    name == "wlan2"
+                val isWifiIf = name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("wifi")
 
                 val addresses = Collections.list(nif.inetAddresses)
                 for (addr in addresses) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                         val host = addr.hostAddress ?: continue
-                        if (isPreferred) return host
-                        if (fallbackIp == null) fallbackIp = host
+                        if (isHotspotIf && hotspotIp == null) hotspotIp = host
+                        if (isWifiIf && wifiIp == null) wifiIp = host
+                        if (addr.isSiteLocalAddress && siteLocalFallback == null) siteLocalFallback = host
                     }
                 }
             }
-            fallbackIp
+            if (preferHotspotInterface) {
+                hotspotIp ?: wifiIp ?: siteLocalFallback
+            } else {
+                wifiIp ?: hotspotIp ?: siteLocalFallback
+            }
         } catch (_: Exception) {
             null
         }
@@ -70,8 +137,11 @@ class NetworkHelper(context: Context) {
                             return
                         }
                         val (ssid, passphrase) = credentials
-                        val ip = resolveHotspotIp()
-                        onStarted(ssid, passphrase, ip)
+                        // Give the SoftAP interface ~250ms to bind its IPv4 address cleanly
+                        mainHandler.postDelayed({
+                            val ip = resolveHotspotIp()
+                            onStarted(ssid, passphrase, ip)
+                        }, 250L)
                     }
 
                     override fun onStopped() {
@@ -83,7 +153,7 @@ class NetworkHelper(context: Context) {
                         val message = when (reason) {
                             ERROR_NO_CHANNEL -> "হটস্পট চালু করার মতো Wi-Fi চ্যানেল পাওয়া যায়নি।"
                             ERROR_GENERIC -> "অফলাইন হটস্পট চালু করা যায়নি। Wi-Fi ও লোকেশন চালু আছে কিনা দেখুন।"
-                            ERROR_INCOMPATIBLE_MODE -> "ফোনের বর্তমান হটস্পট/Wi-Fi মোডের সাথে এটি মিলছে না। সিস্টেম হটস্পট বন্ধ করে চেষ্টা করুন।"
+                            ERROR_INCOMPATIBLE_MODE -> "ফোনের সিস্টেম হটস্পট ইতিমধ্যেই চালু আছে। 'অটো Wi-Fi / হটস্পট' মোড ব্যবহার করুন।"
                             ERROR_TETHERING_DISALLOWED -> "এই ডিভাইসে হটস্পট চালু করার অনুমতি নেই।"
                             else -> "হটস্পট চালু হয়নি (কোড: $reason)।"
                         }
@@ -120,7 +190,7 @@ class NetworkHelper(context: Context) {
         disconnectHotspotClient()
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            onFailed("অটো-হটস্পট কানেক্ট Android 10 বা তার উপরের ফোনে কাজ করে। একই Wi-Fi মোড ব্যবহার করুন।")
+            onFailed("অটো-হটস্পট কানেক্ট Android 10 বা তার উপরের ফোনে কাজ করে।")
             return
         }
 
@@ -213,8 +283,8 @@ class NetworkHelper(context: Context) {
     }
 
     private fun resolveHotspotIp(): String {
-        val detected = getLocalIpv4Address()
-        if (!detected.isNullOrBlank()) return detected
+        val hotspotDetected = getIpFromNetworkInterfaces(preferHotspotInterface = true)
+        if (!hotspotDetected.isNullOrBlank()) return hotspotDetected
         return DEFAULT_HOTSPOT_HOST_IP
     }
 

@@ -8,5 +8,3 @@
     public <init>(android.app.Application);
 }
 -keep class org.json.** { *; }
--dontwarn com.google.mlkit.**
--dontwarn androidx.camera.**

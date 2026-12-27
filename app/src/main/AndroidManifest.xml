@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Network, LAN & Offline Hotspot -->
+    <!-- Local Offline LAN & Wi-Fi Direct Radar (Zero Internet Required) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -10,19 +10,15 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Android 13+ Nearby Wi-Fi Devices (LocalOnlyHotspot) -->
+    <!-- Android 13+ Nearby Wi-Fi Devices (Wi-Fi Direct Radar) -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="33" />
 
-    <!-- Location for LocalOnlyHotspot on Android 8-12 -->
+    <!-- Location for Wi-Fi Direct on Android 8-12 -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-
-    <!-- Camera for instant offline QR scanning -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- Media & Storage Access -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />

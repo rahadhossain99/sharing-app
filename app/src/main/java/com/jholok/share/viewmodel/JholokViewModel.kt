@@ -75,7 +75,7 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         transferEngine.setAutoSaveToGallery(p.autoSaveToGallery)
         transferEngine.setChunkSizeBytes(p.chunkSizeBytes)
         transferEngine.updateDeviceName(p.deviceName)
-        startHosting(p.preferHotspotOffline)
+        refreshRadar()
         refreshFiles()
         refreshStorage()
     }
@@ -149,6 +149,10 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
                 _toastMessage.value = "${resolved.size}টি ফাইল বাছাই হয়েছে। কানেক্ট করে পাঠান।"
             }
         }
+    }
+
+    fun refreshRadar() {
+        transferEngine.startPureRadar(prefs.value.deviceName)
     }
 
     fun startHosting(useHotspot: Boolean = prefs.value.preferHotspotOffline) {
@@ -264,9 +268,20 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         _toastMessage.value = "টেক্সট পাঠানো হয়েছে"
     }
 
+    fun acceptIncomingConnection() {
+        soundFeedback.playTapTick()
+        transferEngine.acceptIncomingConnection()
+    }
+
+    fun rejectIncomingConnection() {
+        transferEngine.rejectIncomingConnection()
+        _toastMessage.value = "কানেকশন অনুরোধ বাতিল করা হয়েছে"
+    }
+
     fun disconnect() {
         transferEngine.disconnect()
         _toastMessage.value = "সংযোগ বিচ্ছিন্ন করা হয়েছে"
+        refreshRadar()
     }
 
     fun updatePrefs(transform: (UserPrefs) -> UserPrefs) {

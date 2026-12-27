@@ -20,7 +20,7 @@ class PrefsStore(context: Context) {
             paletteId = prefs.getString(KEY_PALETTE, "turquoise") ?: "turquoise",
             darkMode = prefs.getBoolean(KEY_DARK_MODE, false),
             deviceName = prefs.getString(KEY_DEVICE_NAME, defaultName) ?: defaultName,
-            preferHotspotOffline = prefs.getBoolean(KEY_PREFER_HOTSPOT, true),
+            preferHotspotOffline = prefs.getBoolean(KEY_PREFER_HOTSPOT, false),
             chunkSizeBytes = prefs.getInt(KEY_CHUNK_BYTES, ChunkSizeOption.MB_1.bytes),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             soundEffectsEnabled = prefs.getBoolean(KEY_SOUND, true),

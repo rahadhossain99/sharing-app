@@ -25,15 +25,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +49,6 @@ import com.jholok.share.model.ConnectionState
 import com.jholok.share.model.EngineSnapshot
 import com.jholok.share.model.NearbyPeer
 import com.jholok.share.model.UserPrefs
-import com.jholok.share.qr.StylizedQrCode
 import com.jholok.share.ui.components.RadarPulseRings
 import com.jholok.share.ui.components.expressivePress
 import com.jholok.share.ui.icons.JholokIcons
@@ -63,9 +63,11 @@ import com.jholok.share.ui.theme.tabularNums
 fun ConnectScreen(
     snapshot: EngineSnapshot,
     prefs: UserPrefs,
-    onOpenScanner: () -> Unit,
-    onSwitchMode: (Boolean) -> Unit,
+    onOpenWifiPanel: () -> Unit,
+    onRefreshRadar: () -> Unit,
     onConnectNearbyPeer: (NearbyPeer) -> Unit,
+    onAcceptIncoming: () -> Unit,
+    onRejectIncoming: () -> Unit,
     onOpenTextDrop: () -> Unit,
     onGoToFiles: () -> Unit,
     onDisconnect: () -> Unit,
@@ -89,7 +91,7 @@ fun ConnectScreen(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Brand Header Row + Live Status Pill
+        // Brand Header Row
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -121,7 +123,7 @@ fun ConnectScreen(
                             color = colorScheme.onSurface
                         )
                         Text(
-                            text = "১০০% অফলাইন • বিদ্যুতের গতিতে শেয়ার",
+                            text = "১০০% অফলাইন • পিওর রাডার শেয়ার",
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -166,65 +168,7 @@ fun ConnectScreen(
             }
         }
 
-        // TOP PROMINENT QR SCAN ACTION CARD (Visible on BOTH phones at top!)
-        item {
-            Surface(
-                shape = RoundedCornerShape(JholokRadii.ExtraLarge),
-                color = colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .expressivePress()
-                    .clip(RoundedCornerShape(JholokRadii.ExtraLarge))
-                    .clickable {
-                        hapticTap()
-                        onOpenScanner()
-                    }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(colorScheme.onPrimary.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = JholokIcons.QrScan,
-                                contentDescription = "QR স্ক্যান",
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "অন্য ফোনের QR স্ক্যান করুন",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.onPrimary
-                            )
-                            Text(
-                                text = "যেকোনো একটি ফোন স্ক্যান করলেই দুই ফোন অটোমেটিক কানেক্ট হবে",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onPrimary.copy(alpha = 0.86f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Main Connection Body: Connected Peer Hero OR QR + Mode Switcher
+        // Main Area: Connected Hero OR Pure Dual-Radar Discovery (Zero QR / Zero Mode Switch!)
         item {
             AnimatedContent(
                 targetState = snapshot.connectionState == ConnectionState.CONNECTED && snapshot.connectedPeer != null,
@@ -274,18 +218,17 @@ fun ConnectScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (peer.mode == ConnectionMode.HOTSPOT) {
-                                            "অফলাইন হটস্পট টানেল • ${peer.ipAddress}"
-                                        } else {
-                                            "অফলাইন লোকাল Wi-Fi • ${peer.ipAddress}"
+                                        text = when (peer.mode) {
+                                            ConnectionMode.WIFI_DIRECT -> "Wi-Fi Direct অফলাইন টানেল • দুজনেই পাঠাতে পারবেন"
+                                            ConnectionMode.HOTSPOT -> "অফলাইন হটস্পট টানেল • দুজনেই পাঠাতে পারবেন"
+                                            ConnectionMode.LAN -> "একই Wi-Fi সুপার টানেল • দুজনেই পাঠাতে পারবেন"
                                         },
-                                        style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                        color = extras.onSuccessContainer.copy(alpha = 0.82f)
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = extras.onSuccessContainer.copy(alpha = 0.85f)
                                     )
                                 }
                             }
 
-                            // Session Throughput Metrics
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -323,7 +266,7 @@ fun ConnectScreen(
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(50.dp)
+                                        .height(52.dp)
                                         .expressivePress()
                                 ) {
                                     Icon(
@@ -332,7 +275,7 @@ fun ConnectScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("ফাইল বেছে পাঠান")
+                                    Text("ফাইল, ভিডিও ও অ্যাপ পাঠান")
                                 }
 
                                 FilledTonalButton(
@@ -342,7 +285,7 @@ fun ConnectScreen(
                                     },
                                     shape = RoundedCornerShape(JholokRadii.Large),
                                     modifier = Modifier
-                                        .height(50.dp)
+                                        .height(52.dp)
                                         .expressivePress()
                                 ) {
                                     Icon(
@@ -372,272 +315,203 @@ fun ConnectScreen(
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        // Offline Mode Switcher Pill (Offline Hotspot vs Same Wi-Fi)
-                        Surface(
-                            shape = RoundedCornerShape(JholokRadii.LargeIncreased),
-                            color = colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
+                    // =========================================================================
+                    // ONE-SCREEN PURE DUAL-RADAR (Works with JUST Wi-Fi ON — Home or Outside!)
+                    // =========================================================================
+                    Surface(
+                        shape = RoundedCornerShape(JholokRadii.ExtraLarge),
+                        color = colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ModeToggleSegment(
-                                    selected = prefs.preferHotspotOffline,
-                                    icon = JholokIcons.Hotspot,
-                                    title = "অফলাইন হটস্পট",
-                                    subtitle = "কোনো Wi-Fi ছাড়াই",
-                                    onClick = {
-                                        hapticTap()
-                                        onSwitchMode(true)
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ModeToggleSegment(
-                                    selected = !prefs.preferHotspotOffline,
-                                    icon = JholokIcons.Wifi,
-                                    title = "একই Wi-Fi",
-                                    subtitle = "সুপার LAN গতি",
-                                    onClick = {
-                                        hapticTap()
-                                        onSwitchMode(false)
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        // Stylized QR Code Display Card
-                        Surface(
-                            shape = RoundedCornerShape(JholokRadii.ExtraLarge),
-                            color = colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "আপনার ফোনের QR কোড",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = snapshot.localDeviceName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colorScheme.surfaceContainerHigh,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                hapticTap()
-                                                onSwitchMode(prefs.preferHotspotOffline)
-                                            }
-                                    ) {
-                                        Icon(
-                                            imageVector = JholokIcons.Refresh,
-                                            contentDescription = "রিফ্রেশ QR",
-                                            tint = colorScheme.primary,
-                                            modifier = Modifier
-                                                .padding(10.dp)
-                                                .size(18.dp)
-                                        )
-                                    }
-                                }
-
-                                val qrPayload = snapshot.localQrPayload
-                                Box(
-                                    modifier = Modifier
-                                        .size(236.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(extras.qrBackground)
-                                        .padding(10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (qrPayload != null && snapshot.connectionState != ConnectionState.STARTING_HOTSPOT) {
-                                        StylizedQrCode(
-                                            data = qrPayload.toJsonString(),
-                                            foregroundColor = extras.qrForeground,
-                                            accentColor = extras.accentColor,
-                                            backgroundColor = extras.qrBackground,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                color = colorScheme.primary,
-                                                strokeWidth = 3.dp,
-                                                modifier = Modifier.size(34.dp)
-                                            )
-                                            Text(
-                                                text = snapshot.statusMessage ?: "QR প্রস্তুত হচ্ছে…",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colorScheme.onSurfaceVariant,
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (qrPayload != null) {
+                                Column {
                                     Text(
-                                        text = if (qrPayload.mode == ConnectionMode.HOTSPOT) {
-                                            "হটস্পট: ${qrPayload.ssid} • ${qrPayload.ip}:${qrPayload.port}"
-                                        } else {
-                                            "অফলাইন LAN: ${qrPayload.ip}:${qrPayload.port}"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium.tabularNums(),
-                                        color = colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
+                                        text = "অটো অফলাইন রাডার",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "আপনার ফোন: ${snapshot.localDeviceName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-
-                                AnimatedVisibility(visible = !snapshot.errorMessage.isNullOrBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(JholokRadii.Medium),
-                                        color = colorScheme.errorContainer,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = snapshot.errorMessage.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colorScheme.onErrorContainer,
-                                            modifier = Modifier.padding(12.dp)
-                                        )
-                                    }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .expressivePress()
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            hapticTap()
+                                            onRefreshRadar()
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = JholokIcons.Refresh,
+                                        contentDescription = "রাডার রিফ্রেশ",
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(10.dp)
+                                            .size(18.dp)
+                                    )
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
 
-        // OFFLINE NEARBY RADAR DISCOVERY SECTION
-        if (snapshot.connectionState != ConnectionState.CONNECTED) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(JholokRadii.ExtraLarge),
-                    color = colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                            // Big Animated Radar Pulse Rings
                             RadarPulseRings(
-                                color = colorScheme.primary,
-                                modifier = Modifier.size(44.dp)
+                                color = if (snapshot.isWifiEnabled) colorScheme.primary else colorScheme.outline,
+                                modifier = Modifier.size(144.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+
+                            if (!snapshot.isWifiEnabled) {
                                 Text(
-                                    text = "অফলাইন রাডার (কাছাকাছি ফোন)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colorScheme.onSurface
+                                    text = "রাডার চালু করতে শুধু ফোনের Wi-Fi সুইচ অন করুন (ইন্টারনেট বা রাউটার লাগবে না)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
-                                Text(
-                                    text = if (snapshot.nearbyPeers.isEmpty()) {
-                                        "একই Wi-Fi বা হটস্পটে থাকা ঝলক ফোন স্বয়ংক্রিয়ভাবে খুঁজছে…"
-                                    } else {
-                                        "${snapshot.nearbyPeers.size}টি ফোন পাওয়া গেছে • ট্যাপ করে কানেক্ট করুন"
+                                Button(
+                                    onClick = {
+                                        hapticTap()
+                                        onOpenWifiPanel()
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant
+                                    shape = CircleShape,
+                                    modifier = Modifier.expressivePress()
+                                ) {
+                                    Icon(
+                                        imageVector = JholokIcons.Wifi,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Wi-Fi অন করুন")
+                                }
+                            } else {
+                                Text(
+                                    text = when {
+                                        snapshot.connectionState == ConnectionState.CONNECTING ->
+                                            snapshot.statusMessage ?: "অন্য ফোনের এক্সেপ্ট করার জন্য অপেক্ষা করছে…"
+                                        snapshot.nearbyPeers.isNotEmpty() ->
+                                            "${snapshot.nearbyPeers.size}টি কাছাকাছি ফোন পাওয়া গেছে — ট্যাপ করে কানেক্ট করুন"
+                                        else ->
+                                            "দুই ফোনে শুধু Wi-Fi অন রেখে ঝলক খুলুন — বাসায় বা বাইরে সব জায়গায় এখানে ফোন ভেসে উঠবে…"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
                             }
-                        }
 
-                        if (snapshot.nearbyPeers.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                snapshot.nearbyPeers.forEachIndexed { idx, peer ->
-                                    Surface(
-                                        shape = connectedGroupShape(idx, snapshot.nearbyPeers.size),
-                                        color = colorScheme.surfaceContainerLowest,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .expressivePress()
-                                            .clip(connectedGroupShape(idx, snapshot.nearbyPeers.size))
-                                            .clickable {
-                                                hapticTap()
-                                                onConnectNearbyPeer(peer)
-                                            }
-                                    ) {
-                                        Row(
+                            AnimatedVisibility(visible = !snapshot.errorMessage.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(JholokRadii.Medium),
+                                    color = colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = snapshot.errorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+
+                            // Discovered Nearby Phones (Both Same Wi-Fi LAN + Wi-Fi Direct!)
+                            if (snapshot.nearbyPeers.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    snapshot.nearbyPeers.forEachIndexed { idx, peer ->
+                                        val shape = connectedGroupShape(idx, snapshot.nearbyPeers.size)
+                                        val badgeLabel = if (peer.mode == ConnectionMode.WIFI_DIRECT) {
+                                            "Wi-Fi Direct"
+                                        } else {
+                                            "একই Wi-Fi"
+                                        }
+                                        Surface(
+                                            shape = shape,
+                                            color = colorScheme.surfaceContainerLowest,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                .expressivePress()
+                                                .clip(shape)
+                                                .clickable {
+                                                    hapticTap()
+                                                    onConnectNearbyPeer(peer)
+                                                }
                                         ) {
                                             Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                modifier = Modifier.weight(1f)
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(38.dp)
-                                                        .clip(CircleShape)
-                                                        .background(colorScheme.primaryContainer),
-                                                    contentAlignment = Alignment.Center
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    modifier = Modifier.weight(1f)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = JholokIcons.Bolt,
-                                                        contentDescription = null,
-                                                        tint = colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(44.dp)
+                                                            .clip(CircleShape)
+                                                            .background(colorScheme.primaryContainer),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (peer.mode == ConnectionMode.WIFI_DIRECT) {
+                                                                JholokIcons.Hotspot
+                                                            } else {
+                                                                JholokIcons.Wifi
+                                                            },
+                                                            contentDescription = null,
+                                                            tint = colorScheme.primary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                    Column {
+                                                        Text(
+                                                            text = peer.deviceName,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "$badgeLabel • ট্যাপ করে কানেক্ট করুন",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colorScheme.primary
+                                                ) {
+                                                    Text(
+                                                        text = "কানেক্ট",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = colorScheme.onPrimary,
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                                     )
                                                 }
-                                                Column {
-                                                    Text(
-                                                        text = peer.deviceName,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = colorScheme.onSurface
-                                                    )
-                                                    Text(
-                                                        text = "${peer.ip}:${peer.port}",
-                                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                                        color = colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colorScheme.primary
-                                            ) {
-                                                Text(
-                                                    text = "কানেক্ট",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = colorScheme.onPrimary,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                )
                                             }
                                         }
                                     }
@@ -649,54 +523,45 @@ fun ConnectScreen(
             }
         }
     }
-}
 
-@Composable
-private fun ModeToggleSegment(
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(JholokRadii.Large),
-        color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainer,
-        modifier = modifier
-            .expressivePress()
-            .clip(RoundedCornerShape(JholokRadii.Large))
-            .clickable { onClick() }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-            Column {
+    // Incoming Connection Request Dialog (Accept / Decline)
+    snapshot.incomingRequest?.let { req ->
+        AlertDialog(
+            onDismissRequest = { onRejectIncoming() },
+            title = {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "কানেকশন অনুরোধ",
+                    style = MaterialTheme.typography.titleLarge
                 )
+            },
+            text = {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "\"${req.deviceName}\" আপনার ফোনের সাথে অফলাইনে যুক্ত হতে চায়। গ্রহণ করলেই দুজনে ফাইল পাঠাতে পারবেন।",
+                    style = MaterialTheme.typography.bodyMedium
                 )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        hapticTap()
+                        onAcceptIncoming()
+                    },
+                    shape = CircleShape
+                ) {
+                    Text("গ্রহণ করুন")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        hapticTap()
+                        onRejectIncoming()
+                    }
+                ) {
+                    Text("বাতিল")
+                }
             }
-        }
+        )
     }
 }
 

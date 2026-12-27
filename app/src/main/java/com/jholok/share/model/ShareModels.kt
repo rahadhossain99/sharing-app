@@ -62,7 +62,7 @@ enum class ChunkSizeOption(val bytes: Int, val label: String) {
     }
 }
 
-enum class ConnectionMode { LAN, HOTSPOT }
+enum class ConnectionMode { LAN, HOTSPOT, WIFI_DIRECT }
 
 enum class ConnectionState {
     IDLE,
@@ -138,6 +138,7 @@ data class NearbyPeer(
     val ip: String,
     val port: Int,
     val mode: ConnectionMode,
+    val macAddress: String? = null,
     val lastSeenMs: Long = System.currentTimeMillis()
 )
 
@@ -182,6 +183,12 @@ data class TransferItem(
     val errorMessage: String? = null
 )
 
+data class IncomingConnectionRequest(
+    val deviceName: String,
+    val ipAddress: String,
+    val mode: ConnectionMode
+)
+
 data class PeerInfo(
     val deviceName: String,
     val ipAddress: String,
@@ -202,7 +209,9 @@ data class EngineSnapshot(
     val localDeviceName: String = Build.MODEL ?: "Android",
     val localQrPayload: QrPayload? = null,
     val connectedPeer: PeerInfo? = null,
+    val incomingRequest: IncomingConnectionRequest? = null,
     val nearbyPeers: List<NearbyPeer> = emptyList(),
+    val isWifiEnabled: Boolean = true,
     val activeTransfers: List<TransferItem> = emptyList(),
     val historyTransfers: List<TransferItem> = emptyList(),
     val recentTextDrops: List<TextDropMessage> = emptyList(),
@@ -219,7 +228,7 @@ data class UserPrefs(
     val paletteId: String = "turquoise",
     val darkMode: Boolean = false,
     val deviceName: String = Build.MODEL ?: "Android",
-    val preferHotspotOffline: Boolean = true,
+    val preferHotspotOffline: Boolean = false,
     val chunkSizeBytes: Int = ChunkSizeOption.MB_1.bytes,
     val hapticsEnabled: Boolean = true,
     val soundEffectsEnabled: Boolean = true,

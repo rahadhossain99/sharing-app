@@ -2,14 +2,15 @@ package com.jholok.share.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -22,14 +23,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -48,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -57,7 +57,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jholok.share.model.AppTab
 import com.jholok.share.model.ConnectionState
-import com.jholok.share.qr.QrScannerOverlay
 import com.jholok.share.ui.components.TextDropSheet
 import com.jholok.share.ui.components.expressivePress
 import com.jholok.share.ui.icons.JholokIcons
@@ -89,11 +88,9 @@ fun JholokApp(
     val storageSummary by viewModel.storageSummary.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
 
-    var showScanner by remember { mutableStateOf(false) }
     var showTextDrop by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Keep Screen On while actively transferring if enabled
     val shouldKeepScreenOn = prefs.keepScreenOn && engineState.activeTransfers.isNotEmpty()
     DisposableEffect(shouldKeepScreenOn) {
         val window = (context as? Activity)?.window
@@ -107,23 +104,11 @@ fun JholokApp(
         }
     }
 
-    // Request runtime media & nearby Wi-Fi permissions gracefully
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshFiles()
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showScanner = true
-        } else {
-            scope.launch {
-                snackbarHostState.showSnackbar("QR স্ক্যান করতে ক্যামেরা পারমিশন প্রয়োজন")
-            }
-        }
+        viewModel.refreshRadar()
     }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
@@ -160,15 +145,16 @@ fun JholokApp(
         viewModel.consumeToast()
     }
 
-    fun openScannerWithPermission() {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            showScanner = true
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    fun openWifiPanel() {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Intent(Settings.Panel.ACTION_WIFI)
+            } else {
+                Intent(Settings.ACTION_WIFI_SETTINGS)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            runCatching { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
         }
     }
 
@@ -184,7 +170,6 @@ fun JholokApp(
                 .fillMaxSize()
                 .background(colorScheme.background)
         ) {
-            // Main Screen Content
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -202,12 +187,11 @@ fun JholokApp(
                         AppTab.CONNECT -> ConnectScreen(
                             snapshot = engineState,
                             prefs = prefs,
-                            onOpenScanner = { openScannerWithPermission() },
-                            onSwitchMode = { useHotspot ->
-                                viewModel.updatePrefs { it.copy(preferHotspotOffline = useHotspot) }
-                                viewModel.startHosting(useHotspot)
-                            },
+                            onOpenWifiPanel = { openWifiPanel() },
+                            onRefreshRadar = { viewModel.refreshRadar() },
                             onConnectNearbyPeer = { peer -> viewModel.connectToNearbyPeer(peer) },
+                            onAcceptIncoming = { viewModel.acceptIncomingConnection() },
+                            onRejectIncoming = { viewModel.rejectIncomingConnection() },
                             onOpenTextDrop = { showTextDrop = true },
                             onGoToFiles = { viewModel.selectTab(AppTab.FILES) },
                             onDisconnect = { viewModel.disconnect() },
@@ -272,7 +256,6 @@ fun JholokApp(
                     .padding(horizontal = 20.dp, vertical = 14.dp)
             )
 
-            // Snackbar Host
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -281,7 +264,6 @@ fun JholokApp(
                     .padding(bottom = 86.dp, start = 16.dp, end = 16.dp)
             )
 
-            // Offline Text Drop Bottom Sheet
             if (showTextDrop) {
                 TextDropSheet(
                     messages = engineState.recentTextDrops,
@@ -294,21 +276,6 @@ fun JholokApp(
                     onDismiss = { showTextDrop = false }
                 )
             }
-
-            // Fullscreen CameraX + ML Kit QR Scanner Overlay
-            AnimatedVisibility(
-                visible = showScanner,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                QrScannerOverlay(
-                    onQrScanned = { payload ->
-                        showScanner = false
-                        viewModel.onQrScanned(payload)
-                    },
-                    onClose = { showScanner = false }
-                )
-            }
         }
     }
 }
@@ -317,11 +284,10 @@ fun JholokApp(
 private fun FloatingPillNavBar(
     selectedTab: AppTab,
     activeTransferCount: Int,
-    navSurface: androidx.compose.ui.graphics.Color,
+    navSurface: Color,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
         color = navSurface,
@@ -335,8 +301,8 @@ private fun FloatingPillNavBar(
         ) {
             NavPillItem(
                 selected = selectedTab == AppTab.CONNECT,
-                icon = JholokIcons.QrCode,
-                label = "কানেক্ট",
+                icon = JholokIcons.Wifi,
+                label = "রাডার",
                 onClick = { onSelectTab(AppTab.CONNECT) }
             )
             NavPillItem(
