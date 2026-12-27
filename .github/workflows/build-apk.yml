@@ -1,0 +1,75 @@
+name: Build & Release Jholok APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK 37.1 & Build Tools 36.0.0
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-37.1" "build-tools;36.0.0" || sdkmanager "platforms;android-37" "build-tools;36.0.0"
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37" "$ANDROID_HOME/platforms/android-37.1"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 9.6.0
+
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          else
+            echo "::warning::KEYSTORE_BASE64 secret not set. Generating temporary RSA-2048 keystore."
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks"               -storepass jholok123 -keypass jholok123 -alias jholok               -keyalg RSA -keysize 2048 -validity 10000               -dname "CN=JholokShare, OU=Mobile, O=Jholok, L=Dhaka, S=Dhaka, C=BD"
+          fi
+          echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Rename Release APK
+        run: |
+          mkdir -p release_out
+          cp app/build/outputs/apk/release/app-release.apk release_out/Jholok-v2.0.0.apk
+          ls -lh release_out/Jholok-v2.0.0.apk
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v2.0.0
+          name: "Jholok v2.0.0 — সুপার-ফাস্ট অফলাইন QR শেয়ার"
+          make_latest: "true"
+          fail_on_unmatched_files: true
+          files: release_out/Jholok-v2.0.0.apk

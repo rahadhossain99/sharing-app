@@ -1,2 +1,54 @@
 # sharing-app
-Uploaded via Zip2Git
+
+> **Zip2Git** অ্যান্ড্রয়েড অ্যাপের মাধ্যমে `jholok-android-apk-v2.zip` থেকে স্বয়ংক্রিয়ভাবে আপলোড করা হয়েছে।
+
+## প্রজেক্ট সারসংক্ষেপ
+- **মোট ফাইল:** 44টি (356.4 KB)
+- **ব্রাঞ্চ:** `main`
+- **jsDelivr CDN লিংক:** `https://cdn.jsdelivr.net/gh/rahadhossain99/sharing-app@main/`
+
+## ফাইল তালিকা
+- `build.gradle.kts` (149 B)
+- `gradle.properties` (136 B)
+- `settings.gradle.kts` (536 B)
+- `gradle/wrapper/gradle-wrapper.properties` (252 B)
+- `app/build.gradle.kts` (3.4 KB)
+- `app/proguard-rules.pro` (399 B)
+- `app/src/main/AndroidManifest.xml` (3.6 KB)
+- `app/src/main/res/values/strings.xml` (111 B)
+- `app/src/main/res/values/themes.xml` (319 B)
+- `app/src/main/res/xml/file_paths.xml` (214 B)
+- `app/src/main/res/mipmap-mdpi/ic_launcher.png` (632 B)
+- `app/src/main/res/mipmap-mdpi/ic_launcher_round.png` (723 B)
+- `app/src/main/res/mipmap-hdpi/ic_launcher.png` (914 B)
+- `app/src/main/res/mipmap-hdpi/ic_launcher_round.png` (1019 B)
+- `app/src/main/res/mipmap-xhdpi/ic_launcher.png` (1.2 KB)
+- `app/src/main/res/mipmap-xhdpi/ic_launcher_round.png` (1.3 KB)
+- `app/src/main/res/mipmap-xxhdpi/ic_launcher.png` (1.6 KB)
+- `app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png` (1.8 KB)
+- `app/src/main/res/mipmap-xxxhdpi/ic_launcher.png` (2.1 KB)
+- `app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png` (2.4 KB)
+- `app/src/main/java/com/jholok/share/MainActivity.kt` (1.9 KB)
+- `app/src/main/java/com/jholok/share/model/ShareModels.kt` (6.9 KB)
+- `app/src/main/java/com/jholok/share/engine/JholokTransferEngine.kt` (48.0 KB)
+- `app/src/main/java/com/jholok/share/engine/NetworkHelper.kt` (9.4 KB)
+- `app/src/main/java/com/jholok/share/engine/OfflineRadarDiscovery.kt` (7.6 KB)
+- `app/src/main/java/com/jholok/share/engine/TransferForegroundService.kt` (4.4 KB)
+- `app/src/main/java/com/jholok/share/engine/TransferHistoryStore.kt` (8.3 KB)
+- `app/src/main/java/com/jholok/share/media/AppIconLoader.kt` (3.5 KB)
+- `app/src/main/java/com/jholok/share/media/MediaRepository.kt` (13.1 KB)
+- `app/src/main/java/com/jholok/share/qr/QrCodeGenerator.kt` (8.1 KB)
+- `app/src/main/java/com/jholok/share/qr/QrScannerSheet.kt` (14.4 KB)
+- `app/src/main/java/com/jholok/share/data/PrefsStore.kt` (2.9 KB)
+- `app/src/main/java/com/jholok/share/viewmodel/JholokViewModel.kt` (12.8 KB)
+- `app/src/main/java/com/jholok/share/ui/JholokApp.kt` (16.4 KB)
+- `app/src/main/java/com/jholok/share/ui/theme/JholokTheme.kt` (12.9 KB)
+- `app/src/main/java/com/jholok/share/ui/icons/JholokIcons.kt` (15.8 KB)
+- `app/src/main/java/com/jholok/share/ui/screens/ConnectScreen.kt` (36.7 KB)
+- `app/src/main/java/com/jholok/share/ui/screens/FilesScreen.kt` (25.7 KB)
+- `app/src/main/java/com/jholok/share/ui/screens/SettingsScreen.kt` (23.6 KB)
+- `app/src/main/java/com/jholok/share/ui/screens/TransfersScreen.kt` (35.9 KB)
+- `app/src/main/java/com/jholok/share/ui/components/ExpressiveMotion.kt` (7.4 KB)
+- `app/src/main/java/com/jholok/share/ui/components/TextDropSheet.kt` (9.2 KB)
+- `app/src/main/java/com/jholok/share/audio/SoundFeedbackManager.kt` (5.9 KB)
+- `.github/workflows/build-apk.yml` (2.8 KB)
