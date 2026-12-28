@@ -523,15 +523,22 @@ fun ConnectScreen(
                                                 onCancelConnect()
                                             },
                                             shape = CircleShape,
-                                            modifier = Modifier.height(44.dp)
+                                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .expressivePress()
                                         ) {
                                             Icon(
                                                 imageVector = JholokIcons.Close,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("বাতিল করুন")
+                                            Text(
+                                                text = "বাতিল করুন",
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
