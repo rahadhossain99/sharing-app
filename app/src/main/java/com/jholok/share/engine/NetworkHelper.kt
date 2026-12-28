@@ -261,6 +261,54 @@ class NetworkHelper(context: Context) {
         }
     }
 
+    private var localObserverCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkChangeDebounce: Runnable? = null
+
+    fun startLocalNetworkObserver(onNetworkChanged: () -> Unit) {
+        stopLocalNetworkObserver()
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+
+        fun scheduleNotify() {
+            networkChangeDebounce?.let { mainHandler.removeCallbacks(it) }
+            val r = Runnable { onNetworkChanged() }
+            networkChangeDebounce = r
+            mainHandler.postDelayed(r, 350L)
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleNotify()
+            }
+
+            override fun onLinkPropertiesChanged(
+                network: Network,
+                linkProperties: android.net.LinkProperties
+            ) {
+                scheduleNotify()
+            }
+
+            override fun onLost(network: Network) {
+                scheduleNotify()
+            }
+        }
+        localObserverCallback = callback
+        runCatching {
+            connectivityManager.registerNetworkCallback(request, callback)
+        }
+    }
+
+    fun stopLocalNetworkObserver() {
+        networkChangeDebounce?.let { mainHandler.removeCallbacks(it) }
+        networkChangeDebounce = null
+        val cb = localObserverCallback ?: return
+        localObserverCallback = null
+        runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+    }
+
     fun disconnectHotspotClient() {
         val cb = clientNetworkCallback ?: return
         clientNetworkCallback = null
