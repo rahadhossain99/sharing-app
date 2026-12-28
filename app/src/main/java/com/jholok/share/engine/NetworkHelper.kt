@@ -24,7 +24,8 @@ class NetworkHelper(context: Context) {
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
+    @Volatile private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
+    @Volatile private var pendingHotspotRunnable: Runnable? = null
     private var clientNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -138,17 +139,28 @@ class NetworkHelper(context: Context) {
                         }
                         val (ssid, passphrase) = credentials
                         // Give the SoftAP interface ~250ms to bind its IPv4 address cleanly
-                        mainHandler.postDelayed({
-                            val ip = resolveHotspotIp()
-                            onStarted(ssid, passphrase, ip)
-                        }, 250L)
+                        val runnable = Runnable {
+                            if (hotspotReservation !== reservation) return@Runnable
+                            Thread {
+                                val ip = resolveHotspotIp()
+                                if (hotspotReservation === reservation) {
+                                    onStarted(ssid, passphrase, ip)
+                                }
+                            }.start()
+                        }
+                        pendingHotspotRunnable = runnable
+                        mainHandler.postDelayed(runnable, 250L)
                     }
 
                     override fun onStopped() {
+                        pendingHotspotRunnable?.let { mainHandler.removeCallbacks(it) }
+                        pendingHotspotRunnable = null
                         hotspotReservation = null
                     }
 
                     override fun onFailed(reason: Int) {
+                        pendingHotspotRunnable?.let { mainHandler.removeCallbacks(it) }
+                        pendingHotspotRunnable = null
                         hotspotReservation = null
                         val message = when (reason) {
                             ERROR_NO_CHANNEL -> "হটস্পট চালু করার মতো Wi-Fi চ্যানেল পাওয়া যায়নি।"
@@ -172,6 +184,8 @@ class NetworkHelper(context: Context) {
     }
 
     fun stopLocalOnlyHotspot() {
+        pendingHotspotRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingHotspotRunnable = null
         try {
             hotspotReservation?.close()
         } catch (_: Exception) {

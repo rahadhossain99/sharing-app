@@ -3,7 +3,13 @@ name: Build & Release Jholok APK
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -61,15 +67,22 @@ jobs:
 
       - name: Rename Release APK
         run: |
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Failed to extract versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           mkdir -p release_out
-          cp app/build/outputs/apk/release/app-release.apk release_out/Jholok-v4.0.0.apk
-          ls -lh release_out/Jholok-v4.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk "release_out/Jholok-v${VERSION_NAME}.apk"
+          ls -lh "release_out/Jholok-v${VERSION_NAME}.apk"
 
       - name: Publish to GitHub Releases
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v4.0.0
-          name: "Jholok v4.0.0 — সুপার-ফাস্ট অফলাইন QR শেয়ার"
+          tag_name: v${{ env.VERSION_NAME }}
+          name: "Jholok v${{ env.VERSION_NAME }} — সুপার-ফাস্ট অফলাইন রেডার শেয়ার"
           make_latest: "true"
           fail_on_unmatched_files: true
-          files: release_out/Jholok-v4.0.0.apk
+          files: release_out/Jholok-v${{ env.VERSION_NAME }}.apk

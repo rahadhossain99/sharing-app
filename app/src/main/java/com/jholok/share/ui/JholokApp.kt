@@ -38,11 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jholok.share.model.AppTab
 import com.jholok.share.model.ConnectionState
@@ -66,7 +67,6 @@ import com.jholok.share.ui.screens.ConnectScreen
 import com.jholok.share.ui.screens.FilesScreen
 import com.jholok.share.ui.screens.SettingsScreen
 import com.jholok.share.ui.screens.TransfersScreen
-import com.jholok.share.ui.theme.JholokTheme
 import com.jholok.share.ui.theme.JholokThemeExtras
 import com.jholok.share.viewmodel.JholokViewModel
 import kotlinx.coroutines.launch
@@ -79,18 +79,18 @@ fun JholokApp(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
-    val prefs by viewModel.prefs.collectAsState()
-    val engineState by viewModel.engineState.collectAsState()
-    val selectedTab by viewModel.selectedTab.collectAsState()
-    val selectedCategory by viewModel.selectedCategory.collectAsState()
-    val fileSortOrder by viewModel.fileSortOrder.collectAsState()
-    val categoryFiles by viewModel.categoryFiles.collectAsState()
-    val isLoadingFiles by viewModel.isLoadingFiles.collectAsState()
-    val selectedFiles by viewModel.selectedFiles.collectAsState()
-    val storageSummary by viewModel.storageSummary.collectAsState()
-    val toastMessage by viewModel.toastMessage.collectAsState()
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val fileSortOrder by viewModel.fileSortOrder.collectAsStateWithLifecycle()
+    val categoryFiles by viewModel.categoryFiles.collectAsStateWithLifecycle()
+    val isLoadingFiles by viewModel.isLoadingFiles.collectAsStateWithLifecycle()
+    val selectedFiles by viewModel.selectedFiles.collectAsStateWithLifecycle()
+    val storageSummary by viewModel.storageSummary.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
-    var showTextDrop by remember { mutableStateOf(false) }
+    var showTextDrop by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val shouldKeepScreenOn = prefs.keepScreenOn && engineState.activeTransfers.isNotEmpty()
@@ -131,16 +131,26 @@ fun JholokApp(
     }
 
     LaunchedEffect(Unit) {
+        val hasPartialVisualAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            ) == PackageManager.PERMISSION_GRANTED
+
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.READ_MEDIA_IMAGES)
-                add(Manifest.permission.READ_MEDIA_VIDEO)
+                if (!hasPartialVisualAccess) {
+                    add(Manifest.permission.READ_MEDIA_IMAGES)
+                    add(Manifest.permission.READ_MEDIA_VIDEO)
+                }
                 add(Manifest.permission.READ_MEDIA_AUDIO)
                 add(Manifest.permission.NEARBY_WIFI_DEVICES)
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                    add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                }
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
         }.filter {
@@ -170,23 +180,19 @@ fun JholokApp(
         }
     }
 
-    JholokTheme(
-        paletteId = prefs.paletteId,
-        darkTheme = prefs.darkMode
-    ) {
-        val colorScheme = MaterialTheme.colorScheme
-        val extras = JholokThemeExtras.colors
+    val colorScheme = MaterialTheme.colorScheme
+    val extras = JholokThemeExtras.colors
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colorScheme.background)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colorScheme.background)
+                .statusBarsPadding()
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-            ) {
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
@@ -288,7 +294,6 @@ fun JholokApp(
                     onDismiss = { showTextDrop = false }
                 )
             }
-        }
     }
 }
 

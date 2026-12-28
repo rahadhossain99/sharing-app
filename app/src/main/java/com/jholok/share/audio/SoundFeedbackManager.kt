@@ -17,7 +17,7 @@ class SoundFeedbackManager(
     private val volumeProvider: () -> Float
 ) {
     private val audioManager =
-        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jholok-acoustics").apply { isDaemon = true }
@@ -59,7 +59,7 @@ class SoundFeedbackManager(
         if (!enabledProvider()) return
         val volume = (volumeProvider().coerceIn(0f, 1f) * gain).coerceIn(0f, 1f)
         if (volume <= 0.001f) return
-        if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        if (audioManager != null && audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
 
         try {
             executor.execute {

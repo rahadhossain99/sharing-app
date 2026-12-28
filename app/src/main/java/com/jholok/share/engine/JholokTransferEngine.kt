@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -201,13 +202,19 @@ class JholokTransferEngine(
     fun cancelTransfer(transferId: String) {
         cancelFlags[transferId]?.set(true)
         scope.launch {
-            activeOut?.let { out ->
-                runCatching {
-                    writeMutex.withLock {
-                        out.writeInt(PROTOCOL_MAGIC)
-                        out.writeByte(FRAME_CANCEL)
-                        out.writeUTF(transferId)
-                        out.flush()
+            // For receiver-initiated cancel, notify the sender.
+            // Outgoing sends ("tx_*") emit FRAME_CANCEL synchronously inside sendSingleFile() under writeMutex.
+            if (!transferId.startsWith("tx_")) {
+                activeOut?.let { out ->
+                    runCatching {
+                        withTimeoutOrNull(800L) {
+                            writeMutex.withLock {
+                                out.writeInt(PROTOCOL_MAGIC)
+                                out.writeByte(FRAME_CANCEL)
+                                out.writeUTF(transferId)
+                                out.flush()
+                            }
+                        }
                     }
                 }
             }
@@ -226,10 +233,12 @@ class JholokTransferEngine(
     fun sendTextDrop(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (clean.toByteArray(Charsets.UTF_8).size > MAX_UTF8_FRAME_BYTES) return
         val out = activeOut ?: return
         if (_state.value.connectionState != ConnectionState.CONNECTED) return
 
         val sender = _state.value.localDeviceName
+        if (sender.toByteArray(Charsets.UTF_8).size > MAX_UTF8_FRAME_BYTES) return
         scope.launch {
             runCatching {
                 writeMutex.withLock {
@@ -257,50 +266,54 @@ class JholokTransferEngine(
         scope.launch {
             sessionMutex.withLock {
                 teardownLocked(sendDisconnectFrame = false)
-                val wifiOn = wifiDirect.isWifiSwitchOn()
-                _state.update {
-                    it.copy(
-                        localDeviceName = safeName,
-                        connectionState = ConnectionState.WAITING_FOR_SCAN,
-                        localQrPayload = null,
-                        connectedPeer = null,
-                        isWifiEnabled = wifiOn,
-                        statusMessage = if (wifiOn) "অটো অফলাইন রাডার চালু আছে…" else null,
-                        errorMessage = null
+                startPureRadarLocked(safeName)
+            }
+        }
+    }
+
+    private fun startPureRadarLocked(safeName: String) {
+        val wifiOn = wifiDirect.isWifiSwitchOn()
+        _state.update {
+            it.copy(
+                localDeviceName = safeName,
+                connectionState = ConnectionState.WAITING_FOR_SCAN,
+                localQrPayload = null,
+                connectedPeer = null,
+                isWifiEnabled = wifiOn,
+                statusMessage = if (wifiOn) "অটো অফলাইন রাডার চালু আছে…" else null,
+                errorMessage = null
+            )
+        }
+
+        // Always start Wi-Fi Direct Radar (works even without any Wi-Fi router!)
+        wifiDirect.startDiscovery()
+
+        // Also start fast LAN TCP + UDP Radar if a local Wi-Fi/Hotspot IP is present
+        val localIp = networkHelper.getLocalIpv4Address()
+        if (!localIp.isNullOrBlank()) {
+            try {
+                val server = ServerSocket().apply {
+                    reuseAddress = true
+                    receiveBufferSize = SOCKET_BUFFER_BYTES
+                    bind(InetSocketAddress(0))
+                }
+                serverSocket = server
+                val port = server.localPort
+                val token = generateToken(TOKEN_LENGTH)
+                currentMode = ConnectionMode.LAN
+                radar.start(
+                    OfflineRadarDiscovery.AdvertisedBeacon(
+                        deviceName = safeName,
+                        ip = localIp,
+                        tcpPort = port,
+                        token = token,
+                        mode = ConnectionMode.LAN
                     )
-                }
-
-                // Always start Wi-Fi Direct Radar (works even without any Wi-Fi router!)
-                wifiDirect.startDiscovery()
-
-                // Also start fast LAN TCP + UDP Radar if a local Wi-Fi/Hotspot IP is present
-                val localIp = networkHelper.getLocalIpv4Address()
-                if (!localIp.isNullOrBlank()) {
-                    try {
-                        val server = ServerSocket().apply {
-                            reuseAddress = true
-                            receiveBufferSize = SOCKET_BUFFER_BYTES
-                            bind(InetSocketAddress(0))
-                        }
-                        serverSocket = server
-                        val port = server.localPort
-                        val token = generateToken(TOKEN_LENGTH)
-                        currentMode = ConnectionMode.LAN
-                        radar.start(
-                            OfflineRadarDiscovery.AdvertisedBeacon(
-                                deviceName = safeName,
-                                ip = localIp,
-                                tcpPort = port,
-                                token = token,
-                                mode = ConnectionMode.LAN
-                            )
-                        )
-                        nsdRadar.start(safeName, port, token)
-                        launchAcceptLoop(server, safeName, token, ConnectionMode.LAN)
-                    } catch (_: Exception) {
-                        // Wi-Fi Direct radar remains active even if LAN socket bind fails
-                    }
-                }
+                )
+                nsdRadar.start(safeName, port, token)
+                launchAcceptLoop(server, safeName, token, ConnectionMode.LAN)
+            } catch (_: Exception) {
+                // Wi-Fi Direct radar remains active even if LAN socket bind fails
             }
         }
     }
@@ -354,7 +367,7 @@ class JholokTransferEngine(
             sessionMutex.withLock {
                 if (_state.value.connectionState == ConnectionState.CONNECTED) return@withLock
                 radar.stop()
-        nsdRadar.stop()
+                nsdRadar.stop()
                 safeCloseServer(serverSocket)
                 serverSocket = null
                 currentMode = ConnectionMode.WIFI_DIRECT
@@ -469,6 +482,7 @@ class JholokTransferEngine(
                     if (useHotspot) {
                         networkHelper.startLocalOnlyHotspot(
                             onStarted = { ssid, passphrase, ip ->
+                                if (serverSocket !== server || server.isClosed) return@startLocalOnlyHotspot
                                 val payload = QrPayload(
                                     version = 2,
                                     mode = ConnectionMode.HOTSPOT,
@@ -707,6 +721,39 @@ class JholokTransferEngine(
         }
     }
 
+    fun disconnectAndRestartRadar(deviceName: String) {
+        val safeName = deviceName.trim().ifEmpty { Build.MODEL ?: "Android" }
+        connectJob?.cancel()
+        scope.launch {
+            sessionMutex.withLock {
+                teardownLocked(sendDisconnectFrame = true)
+                startPureRadarLocked(safeName)
+            }
+        }
+    }
+
+    fun release() {
+        connectJob?.cancel()
+        acceptJob?.cancel()
+        readerJob?.cancel()
+        writerJob?.cancel()
+        radar.stop()
+        nsdRadar.release()
+        safeCloseSocket(activeSocket)
+        activeSocket = null
+        activeIn = null
+        activeOut = null
+        safeCloseServer(serverSocket)
+        serverSocket = null
+        sendChannel?.close()
+        sendChannel = null
+        networkHelper.stopLocalOnlyHotspot()
+        networkHelper.disconnectHotspotClient()
+        wifiDirect.release()
+        TransferForegroundService.stop(appContext)
+        scope.cancel()
+    }
+
     private fun launchAcceptLoop(
         server: ServerSocket,
         localName: String,
@@ -719,25 +766,35 @@ class JholokTransferEngine(
                 while (isActive && !server.isClosed) {
                     val client = server.accept()
                     configureSocket(client)
+                    runCatching { client.soTimeout = HANDSHAKE_TIMEOUT_MS }
 
                     val inStream = DataInputStream(BufferedInputStream(client.getInputStream(), STREAM_BUFFER_BYTES))
                     val outStream = DataOutputStream(BufferedOutputStream(client.getOutputStream(), STREAM_BUFFER_BYTES))
 
-                    val magic = inStream.readInt()
-                    val frameType = inStream.readByte().toInt()
-                    if (magic != PROTOCOL_MAGIC || frameType != FRAME_HELLO) {
+                    val magic: Int
+                    val frameType: Int
+                    val clientToken: String
+                    val peerName: String
+                    try {
+                        magic = inStream.readInt()
+                        frameType = inStream.readByte().toInt()
+                        if (magic != PROTOCOL_MAGIC || frameType != FRAME_HELLO) {
+                            safeCloseSocket(client)
+                            continue
+                        }
+                        clientToken = inStream.readUTF()
+                        peerName = inStream.readUTF()
+                    } catch (_: Exception) {
                         safeCloseSocket(client)
                         continue
                     }
 
-                    val clientToken = inStream.readUTF()
-                    val peerName = inStream.readUTF()
                     val peerIp = client.inetAddress?.hostAddress ?: "Peer"
                     val tokenValid = clientToken == expectedToken
 
                     val approved = if (!tokenValid) {
                         false
-                    } else if (mode == ConnectionMode.LAN) {
+                    } else if (mode == ConnectionMode.LAN || mode == ConnectionMode.WIFI_DIRECT) {
                         val deferred = CompletableDeferred<Boolean>()
                         pendingApproval?.complete(false)
                         pendingApproval = deferred
@@ -768,6 +825,7 @@ class JholokTransferEngine(
                         safeCloseSocket(client)
                         continue
                     }
+                    runCatching { client.soTimeout = 0 }
                     val peer = PeerInfo(
                         deviceName = peerName.ifBlank { "অন্য ফোন" },
                         ipAddress = peerIp,
@@ -778,7 +836,7 @@ class JholokTransferEngine(
                         safeCloseServer(server)
                         if (serverSocket === server) serverSocket = null
                         radar.stop()
-        nsdRadar.stop()
+                        nsdRadar.stop()
                         activateConnectedSessionLocked(client, inStream, outStream, peer)
                     }
                     break
@@ -796,6 +854,7 @@ class JholokTransferEngine(
         outStream: DataOutputStream,
         peer: PeerInfo
     ) {
+        wifiDirect.stopDiscovery()
         activeSocket = socket
         activeIn = inStream
         activeOut = outStream
@@ -884,6 +943,14 @@ class JholokTransferEngine(
 
             while (true) {
                 if (cancelled.get()) {
+                    runCatching {
+                        writeMutex.withLock {
+                            outStream.writeInt(PROTOCOL_MAGIC)
+                            outStream.writeByte(FRAME_CANCEL)
+                            outStream.writeUTF(itemId)
+                            outStream.flush()
+                        }
+                    }
                     return
                 }
                 val read = inputStream.read(buffer)
@@ -904,7 +971,8 @@ class JholokTransferEngine(
                 val nowNs = System.nanoTime()
                 val deltaNs = nowNs - lastUiTimeNs
                 if (deltaNs >= PROGRESS_THROTTLE_NS) {
-                    val speed = ((windowBytes * 1_000_000_000L) / deltaNs.coerceAtLeast(1L))
+                    val speed = ((windowBytes.toDouble() * 1_000_000_000.0) / deltaNs.coerceAtLeast(1L).toDouble())
+                        .toLong().coerceAtLeast(0L)
                     lastUiTimeNs = nowNs
                     windowBytes = 0L
                     updateActiveTransfer(itemId) {
@@ -924,7 +992,8 @@ class JholokTransferEngine(
             }
 
             val elapsedNs = (System.nanoTime() - startTimeNs).coerceAtLeast(1L)
-            val avgSpeed = (sentBytes * 1_000_000_000L) / elapsedNs
+            val avgSpeed = ((sentBytes.toDouble() * 1_000_000_000.0) / elapsedNs.toDouble())
+                .toLong().coerceAtLeast(0L)
             completeTransfer(
                 itemId = itemId,
                 transferred = sentBytes,
@@ -957,6 +1026,7 @@ class JholokTransferEngine(
         var currentOutput: OutputStream? = null
         var currentTarget: SavedFileTarget? = null
         var currentCrc: CRC32? = null
+        var currentAborted = false
         var startTimeNs = 0L
         var lastUiTimeNs = 0L
         var windowBytes = 0L
@@ -970,11 +1040,28 @@ class JholokTransferEngine(
                 }
                 when (val frameType = inStream.readByte().toInt()) {
                     FRAME_FILE_HEADER -> {
+                        // Clean up any unfinished previous file before starting a new one
+                        if (currentOutput != null || currentTarget != null) {
+                            runCatching { currentOutput?.close() }
+                            currentOutput = null
+                            currentTarget?.let { deleteIncompleteTarget(it) }
+                            currentTarget = null
+                            currentItemId?.let { oldId ->
+                                cancelFlags.remove(oldId)
+                                failTransfer(oldId, "পূর্ববর্তী ফাইল অসম্পূর্ণ ছিল")
+                            }
+                            currentItemId = null
+                        }
+
                         val remoteId = inStream.readUTF()
                         currentFileName = inStream.readUTF()
                         currentMime = inStream.readUTF()
                         currentTotalBytes = inStream.readLong()
+                        if (currentTotalBytes < 0L) {
+                            throw IOException("অবৈধ ফাইল সাইজ: $currentTotalBytes")
+                        }
                         currentReceivedBytes = 0L
+                        currentAborted = false
                         currentCrc = CRC32()
                         startTimeNs = System.nanoTime()
                         lastUiTimeNs = startTimeNs
@@ -1015,17 +1102,31 @@ class JholokTransferEngine(
                             chunkBuf = ByteArray(length)
                         }
                         inStream.readFully(chunkBuf, 0, length)
+
+                        val itemId = currentItemId
+                        if (itemId != null && cancelFlags[itemId]?.get() == true) {
+                            if (!currentAborted) {
+                                currentAborted = true
+                                runCatching { currentOutput?.close() }
+                                currentOutput = null
+                                currentTarget?.let { deleteIncompleteTarget(it) }
+                                currentTarget = null
+                            }
+                            continue
+                        }
+                        if (currentAborted) continue
+
                         currentOutput?.write(chunkBuf, 0, length)
                         currentCrc?.update(chunkBuf, 0, length)
                         currentReceivedBytes += length
                         windowBytes += length
                         bytesInSecond.addAndGet(length.toLong())
 
-                        val itemId = currentItemId
                         val nowNs = System.nanoTime()
                         val deltaNs = nowNs - lastUiTimeNs
                         if (itemId != null && deltaNs >= PROGRESS_THROTTLE_NS) {
-                            val speed = (windowBytes * 1_000_000_000L) / deltaNs.coerceAtLeast(1L)
+                            val speed = ((windowBytes.toDouble() * 1_000_000_000.0) / deltaNs.coerceAtLeast(1L).toDouble())
+                                .toLong().coerceAtLeast(0L)
                             lastUiTimeNs = nowNs
                             windowBytes = 0L
                             updateActiveTransfer(itemId) {
@@ -1039,8 +1140,8 @@ class JholokTransferEngine(
 
                     FRAME_FILE_END -> {
                         val expectedCrc = inStream.readLong()
-                        currentOutput?.flush()
-                        currentOutput?.close()
+                        runCatching { currentOutput?.flush() }
+                        runCatching { currentOutput?.close() }
                         currentOutput = null
 
                         val actualCrc = currentCrc?.value ?: 0L
@@ -1048,16 +1149,21 @@ class JholokTransferEngine(
                         currentTarget = null
                         val itemId = currentItemId
                         currentItemId = null
-
-                        if (target != null) {
-                            finalizeDestinationOutput(target)
-                        }
+                        val wasAborted = currentAborted
+                        currentAborted = false
 
                         if (itemId != null) {
+                            val cancelledLocally = wasAborted || cancelFlags[itemId]?.get() == true
                             cancelFlags.remove(itemId)
-                            if (actualCrc == expectedCrc || currentTotalBytes == 0L) {
+                            if (cancelledLocally) {
+                                target?.let { deleteIncompleteTarget(it) }
+                            } else if (actualCrc == expectedCrc || currentTotalBytes == 0L) {
+                                if (target != null) {
+                                    finalizeDestinationOutput(target)
+                                }
                                 val elapsedNs = (System.nanoTime() - startTimeNs).coerceAtLeast(1L)
-                                val avgSpeed = (currentReceivedBytes * 1_000_000_000L) / elapsedNs
+                                val avgSpeed = ((currentReceivedBytes.toDouble() * 1_000_000_000.0) / elapsedNs.toDouble())
+                                    .toLong().coerceAtLeast(0L)
                                 completeTransfer(
                                     itemId = itemId,
                                     transferred = currentReceivedBytes,
@@ -1069,19 +1175,28 @@ class JholokTransferEngine(
                                 )
                                 onTransferCompleteSound()
                             } else {
+                                target?.let { deleteIncompleteTarget(it) }
                                 failTransfer(itemId, "ফাইল চেকসাম মেলেনি")
                             }
+                        } else {
+                            target?.let { deleteIncompleteTarget(it) }
                         }
                     }
 
                     FRAME_CANCEL -> {
                         val remoteCancelledId = inStream.readUTF()
+                        // If this device is the sender, abort matching outgoing transfer
+                        cancelFlags[remoteCancelledId]?.set(true)
+                        // If this device is the receiver, abort and delete incomplete target
                         val itemId = currentItemId
                         if (itemId != null && itemId.contains(remoteCancelledId)) {
                             runCatching { currentOutput?.close() }
                             currentOutput = null
+                            currentTarget?.let { deleteIncompleteTarget(it) }
                             currentTarget = null
                             currentItemId = null
+                            currentAborted = false
+                            cancelFlags.remove(itemId)
                             _state.update { snap ->
                                 snap.copy(activeTransfers = snap.activeTransfers.filterNot { it.id == itemId })
                             }
@@ -1115,15 +1230,31 @@ class JholokTransferEngine(
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: EOFException) {
+            runCatching { currentOutput?.close() }
+            currentOutput = null
+            currentTarget?.let { deleteIncompleteTarget(it) }
+            currentTarget = null
+            currentItemId?.let { itemId ->
+                cancelFlags.remove(itemId)
+                failTransfer(itemId, "রিসিভ অসম্পূর্ণ: সংযোগ শেষ হয়েছে")
+            }
+            currentItemId = null
             handleConnectionLost("${peer.deviceName}-এর সাথে সংযোগ শেষ হয়েছে")
         } catch (e: Exception) {
+            runCatching { currentOutput?.close() }
+            currentOutput = null
+            currentTarget?.let { deleteIncompleteTarget(it) }
+            currentTarget = null
             val itemId = currentItemId
             if (itemId != null) {
+                cancelFlags.remove(itemId)
                 failTransfer(itemId, "রিসিভ অসম্পূর্ণ: ${e.message ?: ""}")
             }
+            currentItemId = null
             handleConnectionLost("সংযোগ বিচ্ছিন্ন হয়েছে")
         } finally {
             runCatching { currentOutput?.close() }
+            currentTarget?.let { deleteIncompleteTarget(it) }
         }
     }
 
@@ -1148,10 +1279,12 @@ class JholokTransferEngine(
         if (sendDisconnectFrame) {
             runCatching {
                 activeOut?.let { out ->
-                    writeMutex.withLock {
-                        out.writeInt(PROTOCOL_MAGIC)
-                        out.writeByte(FRAME_DISCONNECT)
-                        out.flush()
+                    withTimeoutOrNull(800L) {
+                        writeMutex.withLock {
+                            out.writeInt(PROTOCOL_MAGIC)
+                            out.writeByte(FRAME_DISCONNECT)
+                            out.flush()
+                        }
                     }
                 }
             }
@@ -1159,6 +1292,7 @@ class JholokTransferEngine(
 
         radar.stop()
         nsdRadar.stop()
+        wifiDirect.stopDiscovery()
         acceptJob?.cancel()
         acceptJob = null
         readerJob?.cancel()
@@ -1176,6 +1310,21 @@ class JholokTransferEngine(
 
         safeCloseServer(serverSocket)
         serverSocket = null
+
+        val leftover = _state.value.activeTransfers
+        if (leftover.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            _state.update { it.copy(activeTransfers = emptyList()) }
+            leftover.forEach { item ->
+                val cancelled = item.copy(
+                    status = TransferStatus.CANCELLED,
+                    errorMessage = "সংযোগ বিচ্ছিন্ন হয়েছে",
+                    timestampMs = now
+                )
+                scope.launch { vault.addRecord(cancelled) }
+            }
+        }
+        cancelFlags.clear()
 
         networkHelper.stopLocalOnlyHotspot()
         wifiDirect.disconnectGroup()
@@ -1248,10 +1397,37 @@ class JholokTransferEngine(
         val localPath: String? = null
     )
 
-    private fun createDestinationOutput(fileName: String, mimeType: String): SavedFileTarget {
-        val cleanName = fileName.replace(Regex("""[/\\:*?"<>|]"""), "_").ifBlank {
-            "jholok_${System.currentTimeMillis()}"
+    private fun sanitizeFileName(rawName: String): String {
+        var name = rawName
+            .replace(Regex("""[\u0000-\u001F\u007F]"""), "")
+            .replace(Regex("""[/\\:*?"<>|]"""), "_")
+            .trim()
+            .trimStart('.')
+        if (name.isBlank() || name == "." || name == "..") {
+            return "jholok_${System.currentTimeMillis()}"
         }
+        val bytes = name.toByteArray(Charsets.UTF_8)
+        if (bytes.size > 200) {
+            val dot = name.lastIndexOf('.')
+            val ext = if (dot > 0 && dot >= name.length - 16) name.substring(dot) else ""
+            val extBytes = ext.toByteArray(Charsets.UTF_8).size
+            val budget = (200 - extBytes).coerceAtLeast(16)
+            val base = if (dot > 0 && ext.isNotEmpty()) name.substring(0, dot) else name
+            val sb = StringBuilder()
+            var used = 0
+            for (ch in base) {
+                val len = ch.toString().toByteArray(Charsets.UTF_8).size
+                if (used + len > budget) break
+                sb.append(ch)
+                used += len
+            }
+            name = sb.toString().ifBlank { "jholok_${System.currentTimeMillis()}" } + ext
+        }
+        return name
+    }
+
+    private fun createDestinationOutput(fileName: String, mimeType: String): SavedFileTarget {
+        val cleanName = sanitizeFileName(fileName)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = appContext.contentResolver
@@ -1277,7 +1453,10 @@ class JholokTransferEngine(
             val uri = resolver.insert(collection, values)
                 ?: throw IOException("ফাইল সেভ করার জায়গা তৈরি করা যায়নি")
             val os = resolver.openOutputStream(uri)
-                ?: throw IOException("ফাইল লেখার স্ট্রিম খোলা যায়নি")
+                ?: run {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw IOException("ফাইল লেখার স্ট্রিম খোলা যায়নি")
+                }
             return SavedFileTarget(uri = uri, outputStream = os, isMediaStorePending = true)
         } else {
             @Suppress("DEPRECATION")
@@ -1287,6 +1466,10 @@ class JholokTransferEngine(
             )
             if (!dir.exists()) dir.mkdirs()
             val outFile = uniqueFile(dir, cleanName)
+            val dirPrefix = dir.canonicalPath + File.separator
+            if (!outFile.canonicalPath.startsWith(dirPrefix)) {
+                throw IOException("অবৈধ ফাইল পাথ শনাক্ত হয়েছে")
+            }
             val uri = FileProvider.getUriForFile(
                 appContext,
                 "${appContext.packageName}.fileprovider",
@@ -1298,6 +1481,16 @@ class JholokTransferEngine(
                 isMediaStorePending = false,
                 localPath = outFile.absolutePath
             )
+        }
+    }
+
+    private fun deleteIncompleteTarget(target: SavedFileTarget) {
+        if (target.isMediaStorePending && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { appContext.contentResolver.delete(target.uri, null, null) }
+        } else {
+            target.localPath?.let { path ->
+                runCatching { File(path).delete() }
+            }
         }
     }
 
@@ -1413,11 +1606,14 @@ class JholokTransferEngine(
         private const val SOCKET_BUFFER_BYTES = 8 * 1024 * 1024 // 8 MB TCP socket buffer
         private const val STREAM_BUFFER_BYTES = 1024 * 1024     // 1 MB buffered stream
         private const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
+        private const val MAX_UTF8_FRAME_BYTES = 65_535
         private const val TRAFFIC_CLASS_LOW_DELAY = 0x10
         private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val PROGRESS_THROTTLE_NS = 100_000_000L
         private const val SPEED_RING_CAPACITY = 28
         private const val MAX_TEXT_DROPS = 40
         private const val TOKEN_LENGTH = 8
+        private const val P2P_SHARED_TOKEN = "jholok-p2p-v1"
     }
 }

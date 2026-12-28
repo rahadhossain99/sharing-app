@@ -32,6 +32,7 @@ class NsdRadarDiscovery(context: Context) {
 
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private val activeServiceCallbacks = HashSet<Any>()
 
     fun start(deviceName: String, tcpPort: Int, token: String) {
         stop()
@@ -103,18 +104,33 @@ class NsdRadarDiscovery(context: Context) {
     private fun resolveServiceCompat(mgr: NsdManager, service: NsdServiceInfo) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             runCatching {
+                val callback = object : NsdManager.ServiceInfoCallback {
+                    override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+                        synchronized(activeServiceCallbacks) {
+                            activeServiceCallbacks.remove(this)
+                        }
+                    }
+                    override fun onServiceUpdated(info: NsdServiceInfo) {
+                        handleResolvedService(info)
+                        synchronized(activeServiceCallbacks) {
+                            activeServiceCallbacks.remove(this)
+                        }
+                        runCatching { mgr.unregisterServiceInfoCallback(this) }
+                    }
+                    override fun onServiceLost() {}
+                    override fun onServiceInfoCallbackUnregistered() {
+                        synchronized(activeServiceCallbacks) {
+                            activeServiceCallbacks.remove(this)
+                        }
+                    }
+                }
+                synchronized(activeServiceCallbacks) {
+                    activeServiceCallbacks.add(callback)
+                }
                 mgr.registerServiceInfoCallback(
                     service,
                     resolveExecutor,
-                    object : NsdManager.ServiceInfoCallback {
-                        override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
-                        override fun onServiceUpdated(info: NsdServiceInfo) {
-                            handleResolvedService(info)
-                            runCatching { mgr.unregisterServiceInfoCallback(this) }
-                        }
-                        override fun onServiceLost() {}
-                        override fun onServiceInfoCallbackUnregistered() {}
-                    }
+                    callback
                 )
             }
         } else {
@@ -162,10 +178,18 @@ class NsdRadarDiscovery(context: Context) {
     fun stop() {
         val mgr = nsdManager
         if (mgr != null) {
-            discoveryListener?.let { listener ->
-                if (isDiscovering) {
-                    runCatching { mgr.stopServiceDiscovery(listener) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pending = synchronized(activeServiceCallbacks) {
+                    activeServiceCallbacks.toList().also { activeServiceCallbacks.clear() }
                 }
+                pending.forEach { cb ->
+                    if (cb is NsdManager.ServiceInfoCallback) {
+                        runCatching { mgr.unregisterServiceInfoCallback(cb) }
+                    }
+                }
+            }
+            discoveryListener?.let { listener ->
+                runCatching { mgr.stopServiceDiscovery(listener) }
             }
             registrationListener?.let { listener ->
                 runCatching { mgr.unregisterService(listener) }
@@ -177,6 +201,11 @@ class NsdRadarDiscovery(context: Context) {
         registeredServiceName = null
         peersMap.clear()
         _peers.value = emptyList()
+    }
+
+    fun release() {
+        stop()
+        runCatching { resolveExecutor.shutdownNow() }
     }
 
     private fun publishPeers() {

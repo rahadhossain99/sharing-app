@@ -105,9 +105,16 @@ class TransferHistoryStore(
         if (!path.isNullOrBlank()) {
             val file = File(path)
             if (file.exists() && file.canRead() && file.isFile) {
+                val contentUri = runCatching {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                }.getOrNull() ?: Uri.fromFile(file)
                 return PickableFile(
                     id = "vault_${item.id}",
-                    uri = Uri.fromFile(file),
+                    uri = contentUri,
                     name = item.fileName,
                     sizeBytes = file.length().takeIf { it > 0L } ?: item.totalBytes,
                     mimeType = item.mimeType,

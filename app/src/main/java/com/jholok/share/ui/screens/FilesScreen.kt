@@ -14,10 +14,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,14 +91,16 @@ fun FilesScreen(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val view = LocalView.current
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val filteredFiles = remember(files, searchQuery) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) files else files.filter {
+        val matched = if (q.isEmpty()) files else files.filter {
             it.name.contains(q, ignoreCase = true) ||
                 (it.appPackageName?.contains(q, ignoreCase = true) == true)
         }
+        matched.distinctBy { it.id }
     }
 
     fun hapticTap() {
@@ -104,6 +112,7 @@ fun FilesScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
+            .imePadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Header + SAF System Picker Button
@@ -349,7 +358,7 @@ fun FilesScreen(
             } else if (selectedCategory == FileCategory.PHOTOS || selectedCategory == FileCategory.VIDEOS) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp + navBarBottomPadding),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -367,7 +376,7 @@ fun FilesScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp + navBarBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     itemsIndexed(filteredFiles, key = { _, f -> f.id }) { index, file ->
@@ -393,6 +402,7 @@ fun FilesScreen(
             exit = slideOutVertically { it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(start = 18.dp, end = 18.dp, bottom = 104.dp)
         ) {
             val totalBytes = selectedFiles.values.sumOf { it.sizeBytes }
