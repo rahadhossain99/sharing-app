@@ -51,13 +51,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.jholok.share.media.rememberAppIcon
 import com.jholok.share.media.rememberVideoThumbnail
 import com.jholok.share.model.FileCategory
@@ -362,7 +365,11 @@ fun FilesScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(filteredFiles, key = { it.id }) { file ->
+                    items(
+                        items = filteredFiles,
+                        key = { it.id },
+                        contentType = { it.category }
+                    ) { file ->
                         val isSelected = selectedFiles.containsKey(file.id)
                         MediaGridTile(
                             file = file,
@@ -379,7 +386,11 @@ fun FilesScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp + navBarBottomPadding),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    itemsIndexed(filteredFiles, key = { _, f -> f.id }) { index, file ->
+                    itemsIndexed(
+                        items = filteredFiles,
+                        key = { _, f -> f.id },
+                        contentType = { _, f -> f.category }
+                    ) { index, file ->
                         val isSelected = selectedFiles.containsKey(file.id)
                         FileListRow(
                             file = file,
@@ -405,7 +416,7 @@ fun FilesScreen(
                 .navigationBarsPadding()
                 .padding(start = 18.dp, end = 18.dp, bottom = 104.dp)
         ) {
-            val totalBytes = selectedFiles.values.sumOf { it.sizeBytes }
+            val totalBytes = remember(selectedFiles) { selectedFiles.values.sumOf { it.sizeBytes } }
             Surface(
                 shape = RoundedCornerShape(JholokRadii.ExtraLarge),
                 color = colorScheme.primaryContainer,
@@ -461,6 +472,7 @@ private fun MediaGridTile(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Box(
         modifier = Modifier
             .aspectRatio(1f)
@@ -473,11 +485,10 @@ private fun MediaGridTile(
                     Modifier
                 }
             )
-            .expressivePress()
             .clickable { onClick() }
     ) {
         if (file.category == FileCategory.VIDEOS) {
-            // Native hardware-accelerated Android video thumbnail (fixes blank video grid!)
+            // Native hardware-accelerated Android video thumbnail (throttled for zero scroll lag!)
             val videoThumb = rememberVideoThumbnail(file.uri)
             if (videoThumb != null) {
                 Image(
@@ -525,8 +536,16 @@ private fun MediaGridTile(
                 )
             }
         } else {
+            val imageRequest = remember(file.uri) {
+                ImageRequest.Builder(context)
+                    .data(file.uri)
+                    .size(256, 256)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .crossfade(false)
+                    .build()
+            }
             AsyncImage(
-                model = file.uri,
+                model = imageRequest,
                 contentDescription = file.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -569,7 +588,6 @@ private fun FileListRow(
         color = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
-            .expressivePress()
             .clip(shape)
             .clickable { onClick() }
     ) {

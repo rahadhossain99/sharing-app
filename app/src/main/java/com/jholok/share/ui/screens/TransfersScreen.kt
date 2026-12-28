@@ -53,8 +53,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.jholok.share.media.rememberApkIcon
 import com.jholok.share.media.rememberVideoThumbnail
 import com.jholok.share.model.EngineSnapshot
@@ -447,7 +450,11 @@ fun TransfersScreen(
                     }
                 }
             } else {
-                itemsIndexed(filteredHistory, key = { _, it -> it.id }) { index, item ->
+                itemsIndexed(
+                    items = filteredHistory,
+                    key = { _, it -> it.id },
+                    contentType = { _, it -> it.category }
+                ) { index, item ->
                     val isSelected = item.id in selectedVaultIds
                     val shape = connectedGroupShape(index, filteredHistory.size)
 
@@ -854,6 +861,7 @@ private fun VaultThumbnailPreview(
     accentTint: Color,
     cornerRadius: Dp = 14.dp
 ) {
+    val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = Modifier
@@ -864,8 +872,16 @@ private fun VaultThumbnailPreview(
     ) {
         when {
             item.category == FileCategory.PHOTOS && item.savedUri != null -> {
+                val thumbRequest = remember(item.savedUri) {
+                    ImageRequest.Builder(context)
+                        .data(item.savedUri)
+                        .size(160, 160)
+                        .bitmapConfig(Bitmap.Config.RGB_565)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = item.savedUri,
+                    model = thumbRequest,
                     contentDescription = item.fileName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -948,6 +964,7 @@ private fun VaultPreviewDialog(
     onRequestDelete: () -> Unit,
     onTapFeedback: () -> Unit
 ) {
+    val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val extras = JholokThemeExtras.colors
     val isMedia = item.category == FileCategory.PHOTOS || item.category == FileCategory.VIDEOS
@@ -1028,8 +1045,15 @@ private fun VaultPreviewDialog(
                 ) {
                     when {
                         item.category == FileCategory.PHOTOS && item.savedUri != null -> {
+                            val previewRequest = remember(item.savedUri) {
+                                ImageRequest.Builder(context)
+                                    .data(item.savedUri)
+                                    .size(1080, 1080)
+                                    .crossfade(120)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = item.savedUri,
+                                model = previewRequest,
                                 contentDescription = item.fileName,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier

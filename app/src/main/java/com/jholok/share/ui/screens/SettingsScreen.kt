@@ -304,14 +304,14 @@ fun SettingsScreen(
             }
         }
 
-        // Connected Toggle Group (Sound, Haptics, Hotspot Default, Auto Gallery, Keep Screen On, System Apps)
+        // Connected Toggle Group (Sound, Haptics, Auto Gallery, Keep Screen On, System Apps)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SettingsToggleRow(
                     title = "অফলাইন মাইক্রো-সাউন্ড এফেক্ট",
                     subtitle = "স্ক্যান, কানেক্ট ও ট্রান্সফার শেষে প্লেফুল সাউন্ড",
                     checked = prefs.soundEffectsEnabled,
-                    shape = connectedGroupShape(0, 6),
+                    shape = connectedGroupShape(0, 5),
                     onCheckedChange = { enabled ->
                         onUpdatePrefs { it.copy(soundEffectsEnabled = enabled) }
                     }
@@ -320,25 +320,16 @@ fun SettingsScreen(
                     title = "স্প্রিং হ্যাপটিক ভাইব্রেশন",
                     subtitle = "বাটন ও সিলেকশনে স্পর্শ অনুভূতি",
                     checked = prefs.hapticsEnabled,
-                    shape = connectedGroupShape(1, 6),
+                    shape = connectedGroupShape(1, 5),
                     onCheckedChange = { enabled ->
                         onUpdatePrefs { it.copy(hapticsEnabled = enabled) }
-                    }
-                )
-                SettingsToggleRow(
-                    title = "ডিফল্ট অফলাইন হটস্পট",
-                    subtitle = "ইন্টারনেট বা Wi-Fi ছাড়াই সরাসরি হটস্পট চালু",
-                    checked = prefs.preferHotspotOffline,
-                    shape = connectedGroupShape(2, 6),
-                    onCheckedChange = { enabled ->
-                        onUpdatePrefs { it.copy(preferHotspotOffline = enabled) }
                     }
                 )
                 SettingsToggleRow(
                     title = "গ্যালারিতে অটো সেভ",
                     subtitle = "রিসিভ করা ছবি ও ভিডিও সরাসরি গ্যালারিতে দেখাবে",
                     checked = prefs.autoSaveToGallery,
-                    shape = connectedGroupShape(3, 6),
+                    shape = connectedGroupShape(2, 5),
                     onCheckedChange = { enabled ->
                         onUpdatePrefs { it.copy(autoSaveToGallery = enabled) }
                     }
@@ -347,7 +338,7 @@ fun SettingsScreen(
                     title = "ট্রান্সফারের সময় স্ক্রিন চালু রাখুন",
                     subtitle = "বড় ফাইল পাঠানোর সময় ফোন স্লিপ হবে না",
                     checked = prefs.keepScreenOn,
-                    shape = connectedGroupShape(4, 6),
+                    shape = connectedGroupShape(3, 5),
                     onCheckedChange = { enabled ->
                         onUpdatePrefs { it.copy(keepScreenOn = enabled) }
                     }
@@ -356,7 +347,7 @@ fun SettingsScreen(
                     title = "সিস্টেম অ্যাপ দেখান",
                     subtitle = "অ্যাপ/APK ট্যাবে ফোনের বিল্ট-ইন অ্যাপও দেখাবে",
                     checked = prefs.includeSystemApps,
-                    shape = connectedGroupShape(5, 6),
+                    shape = connectedGroupShape(4, 5),
                     onCheckedChange = { enabled ->
                         onUpdatePrefs { it.copy(includeSystemApps = enabled) }
                     }

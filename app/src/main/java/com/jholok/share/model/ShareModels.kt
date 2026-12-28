@@ -2,8 +2,7 @@ package com.jholok.share.model
 
 import android.net.Uri
 import android.os.Build
-import org.json.JSONException
-import org.json.JSONObject
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 import java.util.UUID
 
@@ -62,11 +61,10 @@ enum class ChunkSizeOption(val bytes: Int, val label: String) {
     }
 }
 
-enum class ConnectionMode { LAN, HOTSPOT, WIFI_DIRECT }
+enum class ConnectionMode { LAN, WIFI_DIRECT }
 
 enum class ConnectionState {
     IDLE,
-    STARTING_HOTSPOT,
     WAITING_FOR_SCAN,
     CONNECTING,
     CONNECTED,
@@ -77,61 +75,7 @@ enum class TransferDirection { SENDING, RECEIVING }
 
 enum class TransferStatus { QUEUED, IN_PROGRESS, COMPLETED, FAILED, CANCELLED }
 
-data class QrPayload(
-    val version: Int = 2,
-    val mode: ConnectionMode,
-    val ssid: String = "",
-    val passphrase: String = "",
-    val ip: String,
-    val port: Int,
-    val token: String,
-    val deviceName: String
-) {
-    fun toJsonString(): String {
-        return JSONObject().apply {
-            put("v", version)
-            put("mode", mode.name)
-            put("ssid", ssid)
-            put("pass", passphrase)
-            put("ip", ip)
-            put("port", port)
-            put("token", token)
-            put("name", deviceName)
-        }.toString()
-    }
-
-    companion object {
-        fun fromJsonString(raw: String): QrPayload? {
-            if (raw.isBlank()) return null
-            return try {
-                val obj = JSONObject(raw)
-                val modeStr = obj.optString("mode", "")
-                val mode = ConnectionMode.entries.firstOrNull {
-                    it.name.equals(modeStr, ignoreCase = true)
-                } ?: return null
-
-                val ip = obj.optString("ip", "")
-                val port = obj.optInt("port", -1)
-                val token = obj.optString("token", "")
-                if (ip.isBlank() || port !in 1..65535 || token.isBlank()) return null
-
-                QrPayload(
-                    version = obj.optInt("v", 1),
-                    mode = mode,
-                    ssid = obj.optString("ssid", ""),
-                    passphrase = obj.optString("pass", ""),
-                    ip = ip,
-                    port = port,
-                    token = token,
-                    deviceName = obj.optString("name", "Android Device")
-                )
-            } catch (_: JSONException) {
-                null
-            }
-        }
-    }
-}
-
+@Immutable
 data class NearbyPeer(
     val token: String,
     val deviceName: String,
@@ -139,9 +83,17 @@ data class NearbyPeer(
     val port: Int,
     val mode: ConnectionMode,
     val macAddress: String? = null,
-    val lastSeenMs: Long = System.currentTimeMillis()
-)
+    val isJholokVerified: Boolean = false,
+    val lastSeenMs: Long = 0L
+) {
+    /**
+     * UI-stable equality copy without churning [lastSeenMs] so Compose skips recomposition
+     * when a peer continues sending heartbeats without changing identity.
+     */
+    fun forUi(): NearbyPeer = if (lastSeenMs == 0L) this else copy(lastSeenMs = 0L)
+}
 
+@Immutable
 data class TextDropMessage(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
@@ -150,6 +102,7 @@ data class TextDropMessage(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+@Immutable
 data class PickableFile(
     val id: String,
     val uri: Uri,
@@ -165,6 +118,7 @@ data class PickableFile(
     val apkPath: String? = null
 )
 
+@Immutable
 data class TransferItem(
     val id: String,
     val fileName: String,
@@ -183,12 +137,14 @@ data class TransferItem(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class IncomingConnectionRequest(
     val deviceName: String,
     val ipAddress: String,
     val mode: ConnectionMode
 )
 
+@Immutable
 data class PeerInfo(
     val deviceName: String,
     val ipAddress: String,
@@ -196,6 +152,7 @@ data class PeerInfo(
     val connectedAtMs: Long = System.currentTimeMillis()
 )
 
+@Immutable
 data class DeviceStorageSummary(
     val totalBytes: Long = 0L,
     val freeBytes: Long = 0L,
@@ -204,14 +161,17 @@ data class DeviceStorageSummary(
     val usedBytes: Long get() = (totalBytes - freeBytes).coerceAtLeast(0L)
 }
 
+@Immutable
 data class EngineSnapshot(
     val connectionState: ConnectionState = ConnectionState.IDLE,
     val localDeviceName: String = Build.MODEL ?: "Android",
-    val localQrPayload: QrPayload? = null,
     val connectedPeer: PeerInfo? = null,
     val incomingRequest: IncomingConnectionRequest? = null,
     val nearbyPeers: List<NearbyPeer> = emptyList(),
     val isWifiEnabled: Boolean = true,
+    val isLanReady: Boolean = false,
+    val hasRadarPermission: Boolean = true,
+    val needsLocationForRadar: Boolean = false,
     val activeTransfers: List<TransferItem> = emptyList(),
     val historyTransfers: List<TransferItem> = emptyList(),
     val recentTextDrops: List<TextDropMessage> = emptyList(),
@@ -224,11 +184,11 @@ data class EngineSnapshot(
     val errorMessage: String? = null
 )
 
+@Immutable
 data class UserPrefs(
     val paletteId: String = "turquoise",
     val darkMode: Boolean = false,
     val deviceName: String = Build.MODEL ?: "Android",
-    val preferHotspotOffline: Boolean = false,
     val chunkSizeBytes: Int = ChunkSizeOption.MB_1.bytes,
     val hapticsEnabled: Boolean = true,
     val soundEffectsEnabled: Boolean = true,

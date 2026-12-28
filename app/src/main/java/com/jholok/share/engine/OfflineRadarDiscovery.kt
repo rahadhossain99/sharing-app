@@ -25,14 +25,17 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * High-frequency Offline UDP Broadcast + Multicast Radar (700ms pulse).
+ * High-frequency Offline UDP Broadcast + Multicast Radar.
+ * Binds multicast to Wi-Fi interface when available (survives 4G Mobile Data) and only
+ * emits UI peer snapshots when the visible peer list genuinely changes (zero UI lag!).
  */
 class OfflineRadarDiscovery(
     private val context: Context,
+    private val networkHelper: NetworkHelper,
     private val scope: CoroutineScope,
     private val port: Int = RADAR_UDP_PORT,
-    private val beaconIntervalMs: Long = 700L,
-    private val peerTtlMs: Long = 6_500L
+    private val beaconIntervalMs: Long = 850L,
+    private val peerTtlMs: Long = 7_500L
 ) {
     private val peersMap = ConcurrentHashMap<String, NearbyPeer>()
     private val _peers = MutableStateFlow<List<NearbyPeer>>(emptyList())
@@ -85,7 +88,9 @@ class OfflineRadarDiscovery(
         multicastSocket = null
         releaseMulticastLock()
         peersMap.clear()
-        _peers.value = emptyList()
+        if (_peers.value.isNotEmpty()) {
+            _peers.value = emptyList()
+        }
     }
 
     private suspend fun runBroadcaster() {
@@ -97,6 +102,15 @@ class OfflineRadarDiscovery(
         }.getOrNull() ?: return
 
         val multicastGroup = runCatching { InetAddress.getByName(MULTICAST_GROUP_IP) }.getOrNull()
+        val mcastSendSocket = runCatching {
+            MulticastSocket().apply {
+                reuseAddress = true
+                timeToLive = 4
+                networkHelper.getWifiNetworkInterface()?.let { iface ->
+                    runCatching { networkInterface = iface }
+                }
+            }
+        }.getOrNull()
 
         try {
             while (scope.isActive && running) {
@@ -109,8 +123,9 @@ class OfflineRadarDiscovery(
                         }
                     }
                     if (multicastGroup != null) {
+                        val ms = mcastSendSocket ?: sendSocket
                         runCatching {
-                            sendSocket.send(DatagramPacket(bytes, bytes.size, multicastGroup, MULTICAST_PORT))
+                            ms.send(DatagramPacket(bytes, bytes.size, multicastGroup, MULTICAST_PORT))
                         }
                     }
                 }
@@ -118,6 +133,7 @@ class OfflineRadarDiscovery(
             }
         } finally {
             runCatching { sendSocket.close() }
+            runCatching { mcastSendSocket?.close() }
         }
     }
 
@@ -156,12 +172,22 @@ class OfflineRadarDiscovery(
 
     private suspend fun runMulticastListener() {
         val group = runCatching { InetAddress.getByName(MULTICAST_GROUP_IP) }.getOrNull() ?: return
+        val wifiIface = networkHelper.getWifiNetworkInterface()
         val socket = runCatching {
             MulticastSocket(MULTICAST_PORT).apply {
                 reuseAddress = true
                 soTimeout = 1_200
-                @Suppress("DEPRECATION")
-                joinGroup(group)
+                if (wifiIface != null) {
+                    runCatching {
+                        joinGroup(InetSocketAddress(group, MULTICAST_PORT), wifiIface)
+                    }.onFailure {
+                        @Suppress("DEPRECATION")
+                        joinGroup(group)
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    joinGroup(group)
+                }
             }
         }.getOrNull() ?: return
         if (!running) {
@@ -203,14 +229,17 @@ class OfflineRadarDiscovery(
         if (peer.token == self?.token) return
         if (self != null && peer.ip == self.ip) return
 
-        peersMap.entries.removeIf { (k, existing) -> k != peer.token && existing.ip == peer.ip }
+        val prev = peersMap[peer.token]
+        val removedOther = peersMap.entries.removeIf { (k, existing) -> k != peer.token && existing.ip == peer.ip }
         peersMap[peer.token] = peer
-        publishPeers()
+        if (removedOther || prev == null || prev.forUi() != peer.forUi()) {
+            publishPeers()
+        }
     }
 
     private suspend fun runPruner() {
         while (scope.isActive && running) {
-            delay(2_000L)
+            delay(2_200L)
             val now = System.currentTimeMillis()
             val removed = peersMap.entries.removeIf { (_, peer) ->
                 (now - peer.lastSeenMs) > peerTtlMs
@@ -220,7 +249,12 @@ class OfflineRadarDiscovery(
     }
 
     private fun publishPeers() {
-        _peers.value = peersMap.values.sortedByDescending { it.lastSeenMs }
+        val next = peersMap.values
+            .map { it.forUi() }
+            .sortedBy { it.deviceName.lowercase() }
+        if (_peers.value != next) {
+            _peers.value = next
+        }
     }
 
     private fun encodeBeacon(state: AdvertisedBeacon): ByteArray = JSONObject().apply {
@@ -240,8 +274,11 @@ class OfflineRadarDiscovery(
         val tcpPort = obj.optInt("port", -1)
         if (tcpPort !in 1..65535) return@runCatching null
         val name = obj.optString("name", "ঝলক ডিভাইস")
-        val mode = runCatching { ConnectionMode.valueOf(obj.optString("mode")) }
-            .getOrDefault(ConnectionMode.LAN)
+        val mode = if (obj.optString("mode").equals(ConnectionMode.WIFI_DIRECT.name, ignoreCase = true)) {
+            ConnectionMode.WIFI_DIRECT
+        } else {
+            ConnectionMode.LAN
+        }
 
         NearbyPeer(
             token = token,
@@ -249,6 +286,7 @@ class OfflineRadarDiscovery(
             ip = ip,
             port = tcpPort,
             mode = mode,
+            isJholokVerified = true,
             lastSeenMs = System.currentTimeMillis()
         )
     }.getOrNull()
@@ -261,6 +299,10 @@ class OfflineRadarDiscovery(
             while (interfaces.hasMoreElements()) {
                 val nif = interfaces.nextElement()
                 if (!nif.isUp || nif.isLoopback) continue
+                val name = nif.name.lowercase()
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") || name.startsWith("ppp")) {
+                    continue
+                }
                 for (ifaceAddr in nif.interfaceAddresses) {
                     if (ifaceAddr.address is Inet4Address) {
                         ifaceAddr.broadcast?.let { targets.add(it) }
