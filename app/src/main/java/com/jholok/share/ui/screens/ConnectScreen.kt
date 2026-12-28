@@ -3,8 +3,7 @@ package com.jholok.share.ui.screens
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,6 +69,8 @@ fun ConnectScreen(
     snapshot: EngineSnapshot,
     prefs: UserPrefs,
     onOpenWifiPanel: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onRequestRadarPermission: () -> Unit,
     onRefreshRadar: () -> Unit,
     onConnectNearbyPeer: (NearbyPeer) -> Unit,
     onCancelConnect: () -> Unit,
@@ -99,7 +101,7 @@ fun ConnectScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Brand Header Row
-        item {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -130,7 +132,7 @@ fun ConnectScreen(
                             color = colorScheme.onSurface
                         )
                         Text(
-                            text = "১০০% অফলাইন • পিওর রাডার শেয়ার",
+                            text = "১০০% অফলাইন • অটো ডাইরেক্ট রাডার",
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -175,13 +177,12 @@ fun ConnectScreen(
             }
         }
 
-        // Main Area: Connected Hero OR Pure Dual-Radar Discovery (Zero QR / Zero Mode Switch!)
-        item {
+        // Main Area: Connected Hero OR Pure Dual-Radar Discovery (Works with JUST Wi-Fi ON!)
+        item(key = "hero", contentType = "hero") {
             AnimatedContent(
                 targetState = snapshot.connectionState == ConnectionState.CONNECTED && snapshot.connectedPeer != null,
                 transitionSpec = {
-                    fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                        fadeOut(spring(stiffness = Spring.StiffnessMedium))
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
                 },
                 label = "connectHeroTransition"
             ) { isConnected ->
@@ -227,7 +228,6 @@ fun ConnectScreen(
                                     Text(
                                         text = when (peer.mode) {
                                             ConnectionMode.WIFI_DIRECT -> "Wi-Fi Direct অফলাইন টানেল • দুজনেই পাঠাতে পারবেন"
-                                            ConnectionMode.HOTSPOT -> "অফলাইন হটস্পট টানেল • দুজনেই পাঠাতে পারবেন"
                                             ConnectionMode.LAN -> "একই Wi-Fi সুপার টানেল • দুজনেই পাঠাতে পারবেন"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -282,7 +282,12 @@ fun ConnectScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("ফাইল, ভিডিও ও অ্যাপ পাঠান")
+                                    Text(
+                                        text = "ফাইল, ভিডিও ও অ্যাপ পাঠান",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
                                 FilledTonalButton(
@@ -322,9 +327,10 @@ fun ConnectScreen(
                         }
                     }
                 } else {
-                    // =========================================================================
-                    // ONE-SCREEN PURE DUAL-RADAR (Works with JUST Wi-Fi ON — Home or Outside!)
-                    // =========================================================================
+                    val radarReady = snapshot.isWifiEnabled &&
+                        snapshot.hasRadarPermission &&
+                        !snapshot.needsLocationForRadar
+
                     Surface(
                         shape = RoundedCornerShape(JholokRadii.ExtraLarge),
                         color = colorScheme.surfaceContainer,
@@ -333,16 +339,16 @@ fun ConnectScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(22.dp),
+                                .padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "অটো অফলাইন রাডার",
                                         style = MaterialTheme.typography.titleLarge,
@@ -352,7 +358,9 @@ fun ConnectScreen(
                                         text = "আপনার ফোন: ${snapshot.localDeviceName}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Surface(
@@ -377,88 +385,171 @@ fun ConnectScreen(
                                 }
                             }
 
-                            // Big Animated Radar Pulse Rings with rotating sweep + live device blips
-                            RadarPulseRings(
-                                color = if (snapshot.isWifiEnabled) colorScheme.primary else colorScheme.outline,
-                                isScanning = snapshot.isWifiEnabled && snapshot.connectionState != ConnectionState.CONNECTING,
-                                isConnecting = snapshot.connectionState == ConnectionState.CONNECTING,
-                                peerCount = snapshot.nearbyPeers.size,
-                                modifier = Modifier.size(164.dp)
-                            )
-
-                            if (!snapshot.isWifiEnabled) {
-                                Text(
-                                    text = "রাডার চালু করতে শুধু ফোনের Wi-Fi সুইচ অন করুন (ইন্টারনেট বা রাউটার লাগবে না)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Button(
-                                    onClick = {
-                                        hapticTap()
-                                        onOpenWifiPanel()
-                                    },
+                            // Live Offline Mode Readiness Pill
+                            if (radarReady) {
+                                Surface(
                                     shape = CircleShape,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .expressivePress()
+                                    color = colorScheme.surfaceContainerHigh
                                 ) {
-                                    Icon(
-                                        imageVector = JholokIcons.Wifi,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Wi-Fi অন করুন")
-                                }
-                            } else if (snapshot.connectionState == ConnectionState.CONNECTING) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = snapshot.statusMessage ?: "অন্য ফোনের এক্সেপ্ট করার জন্য অপেক্ষা করছে…",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colorScheme.primary,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    LinearWavyProgressIndicator(
-                                        color = colorScheme.primary,
-                                        trackColor = colorScheme.surfaceContainerHigh,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 24.dp)
-                                    )
-                                    OutlinedButton(
-                                        onClick = {
-                                            hapticTap()
-                                            onCancelConnect()
-                                        },
-                                        shape = CircleShape,
-                                        modifier = Modifier.height(42.dp)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = JholokIcons.Close,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(extras.onSuccessContainer)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("বাতিল করুন")
+                                        Text(
+                                            text = if (snapshot.isLanReady) {
+                                                "একই Wi-Fi + অফলাইন ডাইরেক্ট চালু"
+                                            } else {
+                                                "অফলাইন ডাইরেক্ট চালু • রাউটার ছাড়াই কাজ করবে"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
-                            } else {
-                                Text(
-                                    text = if (snapshot.nearbyPeers.isNotEmpty()) {
-                                        "${snapshot.nearbyPeers.size}টি কাছাকাছি ফোন পাওয়া গেছে — ট্যাপ করে কানেক্ট করুন"
-                                    } else {
-                                        "দুই ফোনে শুধু Wi-Fi অন রেখে ঝলক খুলুন — বাসায় বা বাইরে সব জায়গায় এখানে ফোন ভেসে উঠবে…"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
+                            }
+
+                            // 120fps Draw-Cached Radar Pulse Rings
+                            RadarPulseRings(
+                                color = if (radarReady) colorScheme.primary else colorScheme.outline,
+                                isScanning = radarReady && snapshot.connectionState != ConnectionState.CONNECTING,
+                                isConnecting = snapshot.connectionState == ConnectionState.CONNECTING,
+                                peerCount = snapshot.nearbyPeers.size,
+                                modifier = Modifier.size(160.dp)
+                            )
+
+                            when {
+                                !snapshot.hasRadarPermission -> {
+                                    Text(
+                                        text = "কাছাকাছি ফোন খুঁজে পেতে রাডারের Nearby Wi-Fi পারমিশন দিন",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Button(
+                                        onClick = {
+                                            hapticTap()
+                                            onRequestRadarPermission()
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .expressivePress()
+                                    ) {
+                                        Text("রাডার পারমিশন দিন")
+                                    }
+                                }
+
+                                !snapshot.isWifiEnabled -> {
+                                    Text(
+                                        text = "শুধু ফোনের Wi-Fi সুইচ অন করুন — রাউটার বা ইন্টারনেট না থাকলেও রাডার কাজ করবে",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Button(
+                                        onClick = {
+                                            hapticTap()
+                                            onOpenWifiPanel()
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .expressivePress()
+                                    ) {
+                                        Icon(
+                                            imageVector = JholokIcons.Wifi,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Wi-Fi অন করুন")
+                                    }
+                                }
+
+                                snapshot.needsLocationForRadar -> {
+                                    Text(
+                                        text = "রাউটার ছাড়া অফলাইন রাডার চালু করতে এই Android ভার্সনে ফোনের লোকেশন (GPS) সুইচ অন থাকা প্রয়োজন",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Button(
+                                        onClick = {
+                                            hapticTap()
+                                            onOpenLocationSettings()
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .expressivePress()
+                                    ) {
+                                        Text("লোকেশন অন করুন")
+                                    }
+                                }
+
+                                snapshot.connectionState == ConnectionState.CONNECTING -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = snapshot.statusMessage ?: "অন্য ফোনের এক্সেপ্ট করার জন্য অপেক্ষা করছে…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colorScheme.primary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        LinearWavyProgressIndicator(
+                                            color = colorScheme.primary,
+                                            trackColor = colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 24.dp)
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                hapticTap()
+                                                onCancelConnect()
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(44.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = JholokIcons.Close,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("বাতিল করুন")
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    Text(
+                                        text = if (snapshot.nearbyPeers.isNotEmpty()) {
+                                            "${snapshot.nearbyPeers.size}টি কাছাকাছি ফোন পাওয়া গেছে — ট্যাপ করে কানেক্ট করুন"
+                                        } else if (snapshot.isLanReady) {
+                                            "অন্য ফোনে ঝলক খুললেই এখানে ভেসে উঠবে (একই Wi-Fi বা ডাইরেক্ট)"
+                                        } else {
+                                            "রাউটার ছাড়াই অফলাইন ডাইরেক্ট রাডার খুঁজছে — অন্য ফোনে Wi-Fi অন রেখে ঝলক খুলুন…"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
 
                             AnimatedVisibility(visible = !snapshot.errorMessage.isNullOrBlank()) {
@@ -485,15 +576,13 @@ fun ConnectScreen(
                                 ) {
                                     snapshot.nearbyPeers.forEachIndexed { idx, peer ->
                                         val shape = connectedGroupShape(idx, snapshot.nearbyPeers.size)
-                                        val badgeLabel = if (peer.mode == ConnectionMode.WIFI_DIRECT) {
-                                            "Wi-Fi Direct"
-                                        } else {
-                                            "একই Wi-Fi"
-                                        }
-                                        val subtitle = if (peer.ip.isNotBlank()) {
-                                            "$badgeLabel • ${peer.ip}"
-                                        } else {
-                                            "$badgeLabel • ট্যাপ করে কানেক্ট করুন"
+                                        val subtitle = when {
+                                            peer.mode == ConnectionMode.LAN && peer.ip.isNotBlank() ->
+                                                "একই Wi-Fi • ${peer.ip}"
+                                            peer.mode == ConnectionMode.WIFI_DIRECT && peer.isJholokVerified ->
+                                                "ঝলক ডাইরেক্ট • রাউটার ছাড়াই অফলাইন"
+                                            else ->
+                                                "Wi-Fi Direct • ট্যাপ করে কানেক্ট করুন"
                                         }
                                         Surface(
                                             shape = shape,
@@ -527,12 +616,18 @@ fun ConnectScreen(
                                                             modifier = Modifier
                                                                 .size(44.dp)
                                                                 .clip(CircleShape)
-                                                                .background(colorScheme.primaryContainer),
+                                                                .background(
+                                                                    if (peer.isJholokVerified) {
+                                                                        colorScheme.primaryContainer
+                                                                    } else {
+                                                                        colorScheme.surfaceContainerHigh
+                                                                    }
+                                                                ),
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             Icon(
                                                                 imageVector = if (peer.mode == ConnectionMode.WIFI_DIRECT) {
-                                                                    JholokIcons.Hotspot
+                                                                    JholokIcons.Bolt
                                                                 } else {
                                                                     JholokIcons.Wifi
                                                                 },
@@ -580,6 +675,8 @@ fun ConnectScreen(
                                                         text = if (isBusyConnecting) "অপেক্ষা…" else "কানেক্ট",
                                                         style = MaterialTheme.typography.labelLarge,
                                                         color = if (isBusyConnecting) colorScheme.onSurfaceVariant else colorScheme.onPrimary,
+                                                        maxLines = 1,
+                                                        softWrap = false,
                                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                                                     )
                                                 }
@@ -595,11 +692,10 @@ fun ConnectScreen(
         }
     }
 
-    // Expressive Incoming Connection Request Modal (Accept / Decline)
+    // Expressive Incoming Connection Request Modal (Accept / Decline) for LAN connections
     snapshot.incomingRequest?.let { req ->
         val modeLabel = when (req.mode) {
             ConnectionMode.WIFI_DIRECT -> "Wi-Fi Direct"
-            ConnectionMode.HOTSPOT -> "অফলাইন হটস্পট"
             ConnectionMode.LAN -> "একই Wi-Fi"
         }
         Dialog(onDismissRequest = { onRejectIncoming() }) {
@@ -624,7 +720,7 @@ fun ConnectScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (req.mode == ConnectionMode.WIFI_DIRECT) JholokIcons.Hotspot else JholokIcons.Wifi,
+                            imageVector = if (req.mode == ConnectionMode.WIFI_DIRECT) JholokIcons.Bolt else JholokIcons.Wifi,
                             contentDescription = null,
                             tint = colorScheme.primary,
                             modifier = Modifier.size(30.dp)
@@ -670,7 +766,7 @@ fun ConnectScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Text(
                                 text = "বাতিল",
@@ -688,7 +784,7 @@ fun ConnectScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .expressivePress()
                         ) {
                             Icon(

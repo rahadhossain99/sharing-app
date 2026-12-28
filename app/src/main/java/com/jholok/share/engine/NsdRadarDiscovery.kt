@@ -182,6 +182,7 @@ class NsdRadarDiscovery(context: Context) {
             ip = ip,
             port = info.port,
             mode = ConnectionMode.LAN,
+            isJholokVerified = true,
             lastSeenMs = now
         )
         publishPeers()
@@ -213,7 +214,9 @@ class NsdRadarDiscovery(context: Context) {
         registeredServiceName = null
         serviceNameToToken.clear()
         peersMap.clear()
-        _peers.value = emptyList()
+        if (_peers.value.isNotEmpty()) {
+            _peers.value = emptyList()
+        }
     }
 
     fun release() {
@@ -222,7 +225,12 @@ class NsdRadarDiscovery(context: Context) {
     }
 
     private fun publishPeers() {
-        _peers.value = peersMap.values.sortedByDescending { it.lastSeenMs }
+        val next = peersMap.values
+            .map { it.forUi() }
+            .sortedBy { it.deviceName.lowercase() }
+        if (_peers.value != next) {
+            _peers.value = next
+        }
     }
 
     companion object {

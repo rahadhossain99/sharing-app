@@ -19,15 +19,18 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
- * Native Android Video Thumbnail Loader backed by an in-memory LruCache.
- * Works 100% offline with zero extra libraries on Android 8..16.
+ * Native Android Video Thumbnail Loader backed by an in-memory LruCache and bounded
+ * concurrency (Semaphore(2)) so fast scrolling never saturates hardware decoders.
  */
 class VideoThumbnailLoader private constructor(context: Context) {
 
     private val appContext = context.applicationContext
+    private val decodeSemaphore = Semaphore(2)
 
     private val maxCacheKb: Int = run {
         val maxMemKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
@@ -47,9 +50,12 @@ class VideoThumbnailLoader private constructor(context: Context) {
         val key = uri.toString()
         cache.get(key)?.let { return it }
 
-        return withContext(Dispatchers.IO) {
-            val bmp: Bitmap? = decodeVideoFrame(uri)
-            bmp?.asImageBitmap()?.also { cache.put(key, it) }
+        return decodeSemaphore.withPermit {
+            cache.get(key)?.let { return@withPermit it }
+            withContext(Dispatchers.IO) {
+                val bmp: Bitmap? = decodeVideoFrame(uri)
+                bmp?.asImageBitmap()?.also { cache.put(key, it) }
+            }
         }
     }
 
@@ -57,7 +63,7 @@ class VideoThumbnailLoader private constructor(context: Context) {
         // Method 1: Android 10+ native MediaStore loadThumbnail (fastest, hardware-accelerated)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                appContext.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+                appContext.contentResolver.loadThumbnail(uri, Size(240, 240), null)
             }.getOrNull()?.let { return it }
         } else {
             // Method 2: Android 8-9 legacy MediaStore mini thumbnail
@@ -81,8 +87,8 @@ class VideoThumbnailLoader private constructor(context: Context) {
                 retriever.getScaledFrameAtTime(
                     500_000L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    320,
-                    320
+                    240,
+                    240
                 ) ?: retriever.frameAtTime
             } else {
                 retriever.frameAtTime

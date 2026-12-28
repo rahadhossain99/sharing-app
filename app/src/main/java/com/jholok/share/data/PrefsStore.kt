@@ -20,7 +20,6 @@ class PrefsStore(context: Context) {
             paletteId = prefs.getString(KEY_PALETTE, "turquoise") ?: "turquoise",
             darkMode = prefs.getBoolean(KEY_DARK_MODE, false),
             deviceName = prefs.getString(KEY_DEVICE_NAME, defaultName) ?: defaultName,
-            preferHotspotOffline = prefs.getBoolean(KEY_PREFER_HOTSPOT, false),
             chunkSizeBytes = prefs.getInt(KEY_CHUNK_BYTES, ChunkSizeOption.MB_1.bytes),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             soundEffectsEnabled = prefs.getBoolean(KEY_SOUND, true),
@@ -38,7 +37,6 @@ class PrefsStore(context: Context) {
             .putString(KEY_PALETTE, next.paletteId)
             .putBoolean(KEY_DARK_MODE, next.darkMode)
             .putString(KEY_DEVICE_NAME, next.deviceName)
-            .putBoolean(KEY_PREFER_HOTSPOT, next.preferHotspotOffline)
             .putInt(KEY_CHUNK_BYTES, next.chunkSizeBytes)
             .putBoolean(KEY_HAPTICS, next.hapticsEnabled)
             .putBoolean(KEY_SOUND, next.soundEffectsEnabled)
@@ -67,7 +65,6 @@ class PrefsStore(context: Context) {
         const val KEY_PALETTE = "palette_id"
         const val KEY_DARK_MODE = "dark_mode"
         const val KEY_DEVICE_NAME = "device_name"
-        const val KEY_PREFER_HOTSPOT = "prefer_hotspot_offline"
         const val KEY_CHUNK_BYTES = "chunk_bytes"
         const val KEY_HAPTICS = "haptics_enabled"
         const val KEY_SOUND = "sound_effects"

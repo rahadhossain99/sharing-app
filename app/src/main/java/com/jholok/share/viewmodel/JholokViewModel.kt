@@ -17,7 +17,6 @@ import com.jholok.share.model.FileCategory
 import com.jholok.share.model.FileSortOrder
 import com.jholok.share.model.NearbyPeer
 import com.jholok.share.model.PickableFile
-import com.jholok.share.model.QrPayload
 import com.jholok.share.model.TransferItem
 import com.jholok.share.model.UserPrefs
 import kotlinx.coroutines.Dispatchers
@@ -209,16 +208,6 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         _toastMessage.value = "গ্যালারি অ্যাপ পাওয়া যায়নি"
     }
 
-    fun startHosting(useHotspot: Boolean = prefs.value.preferHotspotOffline) {
-        transferEngine.startHosting(prefs.value.deviceName, useHotspot)
-    }
-
-    fun onQrScanned(payload: QrPayload) {
-        soundFeedback.playScanBeep()
-        _toastMessage.value = "${payload.deviceName}-এর সাথে কানেক্ট হচ্ছে…"
-        transferEngine.connectToPeer(payload, prefs.value.deviceName)
-    }
-
     fun connectToNearbyPeer(peer: NearbyPeer) {
         soundFeedback.playTapTick()
         _toastMessage.value = "${peer.deviceName}-এর সাথে রাডার কানেক্ট হচ্ছে…"
@@ -350,11 +339,6 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         if (prev.chunkSizeBytes != next.chunkSizeBytes) transferEngine.setChunkSizeBytes(next.chunkSizeBytes)
         if (prev.includeSystemApps != next.includeSystemApps && _selectedCategory.value == FileCategory.APPS) {
             refreshFiles()
-        }
-        if (prev.preferHotspotOffline != next.preferHotspotOffline &&
-            engineState.value.connectionState != ConnectionState.CONNECTED
-        ) {
-            startHosting(next.preferHotspotOffline)
         }
     }
 

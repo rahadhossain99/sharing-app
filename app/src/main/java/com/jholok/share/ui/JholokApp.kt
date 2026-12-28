@@ -11,8 +11,7 @@ import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -106,7 +105,7 @@ fun JholokApp(
         }
     }
 
-    // Ensure Dual-Radar is alive when returning from Wi-Fi panel or settings (without churning live sockets!)
+    // Ensure Dual-Radar is alive when returning from Wi-Fi / Location settings (without churning live sockets!)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (engineState.connectionState != ConnectionState.CONNECTED &&
             engineState.connectionState != ConnectionState.CONNECTING
@@ -119,7 +118,7 @@ fun JholokApp(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshFiles()
-        viewModel.ensureRadarActive()
+        viewModel.refreshRadar()
     }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
@@ -127,6 +126,17 @@ fun JholokApp(
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.addSystemPickedUris(uris)
+        }
+    }
+
+    val requestRadarPermission = remember(permissionsLauncher) {
+        {
+            val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+            } else {
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            permissionsLauncher.launch(perms)
         }
     }
 
@@ -167,17 +177,40 @@ fun JholokApp(
         viewModel.consumeToast()
     }
 
-    fun openWifiPanel() {
-        try {
-            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                Intent(Settings.Panel.ACTION_WIFI)
-            } else {
-                Intent(Settings.ACTION_WIFI_SETTINGS)
+    val openWifiPanel = remember(context) {
+        {
+            try {
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_WIFI)
+                } else {
+                    Intent(Settings.ACTION_WIFI_SETTINGS)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
             }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+            Unit
         }
+    }
+
+    val openLocationSettings = remember(context) {
+        {
+            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            Unit
+        }
+    }
+
+    val playTapFeedback = remember(viewModel) {
+        { viewModel.soundFeedback.playTapTick() }
+    }
+    val goToFiles = remember(viewModel) {
+        { viewModel.selectTab(AppTab.FILES) }
+    }
+    val openTextDrop = remember {
+        { showTextDrop = true }
+    }
+    val openSystemPicker = remember(systemPickerLauncher) {
+        { systemPickerLauncher.launch(arrayOf("*/*")) }
     }
 
     val colorScheme = MaterialTheme.colorScheme
@@ -193,110 +226,111 @@ fun JholokApp(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-                AnimatedContent(
-                    targetState = selectedTab,
-                    transitionSpec = {
-                        fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                            fadeOut(spring(stiffness = Spring.StiffnessMedium))
-                    },
-                    label = "mainTabContent"
-                ) { tab ->
-                    when (tab) {
-                        AppTab.CONNECT -> ConnectScreen(
-                            snapshot = engineState,
-                            prefs = prefs,
-                            onOpenWifiPanel = { openWifiPanel() },
-                            onRefreshRadar = { viewModel.refreshRadar() },
-                            onConnectNearbyPeer = { peer -> viewModel.connectToNearbyPeer(peer) },
-                            onCancelConnect = { viewModel.cancelConnect() },
-                            onAcceptIncoming = { viewModel.acceptIncomingConnection() },
-                            onRejectIncoming = { viewModel.rejectIncomingConnection() },
-                            onOpenTextDrop = { showTextDrop = true },
-                            onGoToFiles = { viewModel.selectTab(AppTab.FILES) },
-                            onDisconnect = { viewModel.disconnect() },
-                            onTapFeedback = { viewModel.soundFeedback.playTapTick() }
-                        )
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(110))
+                },
+                label = "mainTabContent"
+            ) { tab ->
+                when (tab) {
+                    AppTab.CONNECT -> ConnectScreen(
+                        snapshot = engineState,
+                        prefs = prefs,
+                        onOpenWifiPanel = openWifiPanel,
+                        onOpenLocationSettings = openLocationSettings,
+                        onRequestRadarPermission = requestRadarPermission,
+                        onRefreshRadar = viewModel::refreshRadar,
+                        onConnectNearbyPeer = viewModel::connectToNearbyPeer,
+                        onCancelConnect = viewModel::cancelConnect,
+                        onAcceptIncoming = viewModel::acceptIncomingConnection,
+                        onRejectIncoming = viewModel::rejectIncomingConnection,
+                        onOpenTextDrop = openTextDrop,
+                        onGoToFiles = goToFiles,
+                        onDisconnect = viewModel::disconnect,
+                        onTapFeedback = playTapFeedback
+                    )
 
-                        AppTab.FILES -> FilesScreen(
-                            selectedCategory = selectedCategory,
-                            sortOrder = fileSortOrder,
-                            files = categoryFiles,
-                            isLoading = isLoadingFiles,
-                            selectedFiles = selectedFiles,
-                            isPeerConnected = engineState.connectionState == ConnectionState.CONNECTED,
-                            hapticsEnabled = prefs.hapticsEnabled,
-                            onSelectCategory = { viewModel.selectCategory(it) },
-                            onChangeSortOrder = { viewModel.setFileSortOrder(it) },
-                            onToggleFile = { viewModel.toggleFileSelection(it) },
-                            onSelectAllVisible = { viewModel.selectAllVisible(it) },
-                            onClearSelection = { viewModel.clearSelection() },
-                            onOpenSystemPicker = { systemPickerLauncher.launch(arrayOf("*/*")) },
-                            onSendSelected = { viewModel.sendSelectedFiles() },
-                            onTapFeedback = { viewModel.soundFeedback.playTapTick() }
-                        )
+                    AppTab.FILES -> FilesScreen(
+                        selectedCategory = selectedCategory,
+                        sortOrder = fileSortOrder,
+                        files = categoryFiles,
+                        isLoading = isLoadingFiles,
+                        selectedFiles = selectedFiles,
+                        isPeerConnected = engineState.connectionState == ConnectionState.CONNECTED,
+                        hapticsEnabled = prefs.hapticsEnabled,
+                        onSelectCategory = viewModel::selectCategory,
+                        onChangeSortOrder = viewModel::setFileSortOrder,
+                        onToggleFile = viewModel::toggleFileSelection,
+                        onSelectAllVisible = viewModel::selectAllVisible,
+                        onClearSelection = viewModel::clearSelection,
+                        onOpenSystemPicker = openSystemPicker,
+                        onSendSelected = viewModel::sendSelectedFiles,
+                        onTapFeedback = playTapFeedback
+                    )
 
-                        AppTab.TRANSFERS -> TransfersScreen(
-                            snapshot = engineState,
-                            hapticsEnabled = prefs.hapticsEnabled,
-                            onOpenItem = { item -> viewModel.openVaultItem(item) },
-                            onOpenGallery = { viewModel.openDeviceGallery() },
-                            onGoToFiles = { viewModel.selectTab(AppTab.FILES) },
-                            onReshareItems = { items -> viewModel.reshareVaultItems(items) },
-                            onRemoveItem = { id, del -> viewModel.removeVaultItem(id, del) },
-                            onRemoveItems = { ids, del -> viewModel.removeVaultItems(ids, del) },
-                            onCancelTransfer = { id -> viewModel.cancelTransfer(id) },
-                            onTapFeedback = { viewModel.soundFeedback.playTapTick() }
-                        )
+                    AppTab.TRANSFERS -> TransfersScreen(
+                        snapshot = engineState,
+                        hapticsEnabled = prefs.hapticsEnabled,
+                        onOpenItem = viewModel::openVaultItem,
+                        onOpenGallery = viewModel::openDeviceGallery,
+                        onGoToFiles = goToFiles,
+                        onReshareItems = viewModel::reshareVaultItems,
+                        onRemoveItem = viewModel::removeVaultItem,
+                        onRemoveItems = viewModel::removeVaultItems,
+                        onCancelTransfer = viewModel::cancelTransfer,
+                        onTapFeedback = playTapFeedback
+                    )
 
-                        AppTab.SETTINGS -> SettingsScreen(
-                            prefs = prefs,
-                            storageSummary = storageSummary,
-                            onUpdatePrefs = { viewModel.updatePrefs(it) },
-                            onClearHistory = { deleteFiles -> viewModel.clearHistory(deleteFiles) },
-                            onTapFeedback = { viewModel.soundFeedback.playTapTick() }
-                        )
-                    }
+                    AppTab.SETTINGS -> SettingsScreen(
+                        prefs = prefs,
+                        storageSummary = storageSummary,
+                        onUpdatePrefs = viewModel::updatePrefs,
+                        onClearHistory = viewModel::clearHistory,
+                        onTapFeedback = playTapFeedback
+                    )
                 }
             }
+        }
 
-            // Floating Expressive Pill Bottom Navigation
-            FloatingPillNavBar(
-                selectedTab = selectedTab,
-                activeTransferCount = engineState.activeTransfers.size,
-                navSurface = extras.navSurface,
-                onSelectTab = { tab ->
-                    if (prefs.hapticsEnabled) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                    viewModel.soundFeedback.playTapTick()
-                    viewModel.selectTab(tab)
+        // Floating Expressive Pill Bottom Navigation
+        FloatingPillNavBar(
+            selectedTab = selectedTab,
+            activeTransferCount = engineState.activeTransfers.size,
+            navSurface = extras.navSurface,
+            onSelectTab = { tab ->
+                if (prefs.hapticsEnabled) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                viewModel.soundFeedback.playTapTick()
+                viewModel.selectTab(tab)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        )
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 86.dp, start = 16.dp, end = 16.dp)
+        )
+
+        if (showTextDrop) {
+            TextDropSheet(
+                messages = engineState.recentTextDrops,
+                isPeerConnected = engineState.connectionState == ConnectionState.CONNECTED,
+                connectedPeerName = engineState.connectedPeer?.deviceName,
+                onSendTextDrop = viewModel::sendTextDrop,
+                onCopiedToast = { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                onDismiss = { showTextDrop = false }
             )
-
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 86.dp, start = 16.dp, end = 16.dp)
-            )
-
-            if (showTextDrop) {
-                TextDropSheet(
-                    messages = engineState.recentTextDrops,
-                    isPeerConnected = engineState.connectionState == ConnectionState.CONNECTED,
-                    connectedPeerName = engineState.connectedPeer?.deviceName,
-                    onSendTextDrop = { text -> viewModel.sendTextDrop(text) },
-                    onCopiedToast = { msg ->
-                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                    },
-                    onDismiss = { showTextDrop = false }
-                )
-            }
+        }
     }
 }
 
