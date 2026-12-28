@@ -82,24 +82,38 @@ class NetworkHelper(context: Context) {
 
     /**
      * Returns the local IPv4 address bound to the active Wi-Fi Direct P2P interface
-     * (e.g., p2p-wlan0-0 -> 192.168.49.x). Binding client TCP sockets to this address
-     * forces Linux routing over Wi-Fi Direct even when 4G/5G Mobile Data is enabled!
+     * (e.g., p2p-wlan0-0 -> 192.168.49.x, or any non-cellular interface on the same /24
+     * subnet as [groupOwnerIp]). Binding client TCP sockets to this address forces Linux
+     * routing over Wi-Fi Direct even when 4G/5G Mobile Data is enabled!
      */
-    fun getP2pLocalIpv4Address(): String? {
+    fun getP2pLocalIpv4Address(groupOwnerIp: String? = null): String? {
         return try {
+            val ownerPrefix = groupOwnerIp
+                ?.takeIf { it.count { c -> c == '.' } == 3 }
+                ?.substringBeforeLast('.')
+                ?.plus(".")
             val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
+            var subnetMatch: String? = null
             for (nif in interfaces) {
                 if (!nif.isUp || nif.isLoopback) continue
                 val name = nif.name.lowercase()
-                if (!name.startsWith("p2p")) continue
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") ||
+                    name.startsWith("tun") || name.startsWith("ppp")
+                ) {
+                    continue
+                }
                 for (addr in Collections.list(nif.inetAddresses)) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
-                        val host = addr.hostAddress
-                        if (!host.isNullOrBlank()) return host
+                        val host = addr.hostAddress ?: continue
+                        if (host == groupOwnerIp) continue
+                        if (name.startsWith("p2p")) return host
+                        if (ownerPrefix != null && host.startsWith(ownerPrefix) && subnetMatch == null) {
+                            subnetMatch = host
+                        }
                     }
                 }
             }
-            null
+            subnetMatch
         } catch (_: Exception) {
             null
         }
