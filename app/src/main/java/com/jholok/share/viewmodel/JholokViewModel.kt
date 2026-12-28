@@ -368,10 +368,115 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         _toastMessage.value = null
     }
 
+    fun openVaultItem(item: TransferItem) {
+        val uri = item.savedUri
+        if (uri == null && item.savedPath.isNullOrBlank()) {
+            _toastMessage.value = "ফাইলটি ডিভাইসে পাওয়া যায়নি"
+            return
+        }
+        val isApk = item.category == FileCategory.APPS ||
+            item.fileName.endsWith(".apk", ignoreCase = true) ||
+            item.savedPath?.endsWith(".apk", ignoreCase = true) == true ||
+            item.mimeType.equals("application/vnd.android.package-archive", ignoreCase = true)
+
+        if (isApk) {
+            installApkItem(item)
+        } else if (uri != null) {
+            openReceivedFile(uri, item.mimeType)
+        }
+    }
+
+    private fun installApkItem(item: TransferItem) {
+        val app = getApplication<Application>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            !app.packageManager.canRequestPackageInstalls()
+        ) {
+            _toastMessage.value = "অ্যাপ ইনস্টল করতে 'অজানা অ্যাপ ইনস্টল' অনুমতিটি চালু করুন"
+            runCatching {
+                val settingsIntent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(settingsIntent)
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            val installUri = withContext(Dispatchers.IO) {
+                resolveApkInstallUri(app, item)
+            }
+            if (installUri == null) {
+                _toastMessage.value = "APK ফাইলটি পড়া বা ইনস্টলের জন্য প্রস্তুত করা যায়নি"
+                return@launch
+            }
+            try {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(installUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(intent)
+            } catch (_: Exception) {
+                _toastMessage.value = "APK ইনস্টলার খোলা যায়নি"
+            }
+        }
+    }
+
+    private fun resolveApkInstallUri(app: Application, item: TransferItem): Uri? {
+        return runCatching {
+            val authority = "${app.packageName}.fileprovider"
+            val cacheDir = java.io.File(app.cacheDir, "install_apks").apply { mkdirs() }
+            // Prune cached APKs older than 12 hours
+            val cutoff = System.currentTimeMillis() - 12L * 60L * 60L * 1000L
+            cacheDir.listFiles()?.forEach { f ->
+                if (f.lastModified() < cutoff) f.delete()
+            }
+
+            // If we have a local readable file path, try FileProvider directly or copy to cache
+            item.savedPath?.takeIf { it.isNotBlank() }?.let { path ->
+                val localFile = java.io.File(path)
+                if (localFile.exists() && localFile.canRead() && localFile.length() > 0L) {
+                    val direct = runCatching {
+                        androidx.core.content.FileProvider.getUriForFile(app, authority, localFile)
+                    }.getOrNull()
+                    if (direct != null) return@runCatching direct
+
+                    val dest = java.io.File(cacheDir, safeApkCacheName(item.fileName))
+                    localFile.inputStream().use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    return@runCatching androidx.core.content.FileProvider.getUriForFile(app, authority, dest)
+                }
+            }
+
+            // Fallback: copy from MediaStore / content:// URI into cacheDir/install_apks
+            val srcUri = item.savedUri ?: return@runCatching null
+            val dest = java.io.File(cacheDir, safeApkCacheName(item.fileName))
+            app.contentResolver.openInputStream(srcUri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: return@runCatching null
+            if (!dest.exists() || dest.length() <= 0L) return@runCatching null
+            androidx.core.content.FileProvider.getUriForFile(app, authority, dest)
+        }.getOrNull()
+    }
+
+    private fun safeApkCacheName(rawName: String): String {
+        val base = rawName.replace(Regex("""[^\p{L}\p{N}._-]"""), "_").ifBlank { "app.apk" }
+        return if (base.endsWith(".apk", ignoreCase = true)) base else "$base.apk"
+    }
+
     fun openReceivedFile(uri: Uri, mimeType: String) {
         try {
+            val resolvedMime = when {
+                mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+                    uri.toString().endsWith(".apk", ignoreCase = true) -> "application/vnd.android.package-archive"
+                else -> mimeType.ifBlank { "*/*" }
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                setDataAndType(uri, resolvedMime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

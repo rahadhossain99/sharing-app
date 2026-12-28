@@ -1,6 +1,5 @@
 package com.jholok.share.ui.screens
 
-import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -89,7 +88,7 @@ import com.jholok.share.ui.theme.tabularNums
 fun TransfersScreen(
     snapshot: EngineSnapshot,
     hapticsEnabled: Boolean,
-    onOpenFile: (Uri, String) -> Unit,
+    onOpenItem: (TransferItem) -> Unit,
     onOpenGallery: () -> Unit,
     onGoToFiles: () -> Unit,
     onReshareItems: (List<TransferItem>) -> Unit,
@@ -172,9 +171,10 @@ fun TransfersScreen(
                                 onGoToFiles()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .expressivePress()
                         ) {
                             Icon(
@@ -183,7 +183,13 @@ fun TransfersScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("ফাইল পাঠান", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "ফাইল পাঠান",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = {
@@ -191,9 +197,10 @@ fun TransfersScreen(
                                 onOpenGallery()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .expressivePress()
                         ) {
                             Icon(
@@ -202,7 +209,13 @@ fun TransfersScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("গ্যালারি খুলুন", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "গ্যালারি খুলুন",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -544,43 +557,49 @@ fun TransfersScreen(
                                 }
                             }
 
-                            // One-tap Action Row: Re-Share, Open, Remove
+                            // One-tap Action Row: Install/Open, Re-Share, Remove
+                            val isApk = item.category == FileCategory.APPS ||
+                                item.fileName.endsWith(".apk", ignoreCase = true) ||
+                                item.savedPath?.endsWith(".apk", ignoreCase = true) == true
+                            val canOpen = item.savedUri != null || !item.savedPath.isNullOrBlank()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // One-tap Re-Share (works both connected & offline via Android share sheet)
-                                Surface(
-                                    shape = CircleShape,
-                                    color = colorScheme.primary,
-                                    modifier = Modifier
-                                        .expressivePress()
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            hapticTap()
-                                            onReshareItems(listOf(item))
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                // Primary action: Install for APKs, Re-Share for others
+                                if (isApk && canOpen) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colorScheme.primary,
+                                        modifier = Modifier
+                                            .expressivePress()
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                hapticTap()
+                                                onOpenItem(item)
+                                            }
                                     ) {
-                                        Icon(
-                                            imageVector = JholokIcons.Share,
-                                            contentDescription = "আবার পাঠান",
-                                            tint = colorScheme.onPrimary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "আবার পাঠান",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colorScheme.onPrimary
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = JholokIcons.Download,
+                                                contentDescription = "ইনস্টল",
+                                                tint = colorScheme.onPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "ইনস্টল",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
-                                }
-
-                                if (item.savedUri != null) {
                                     Surface(
                                         shape = CircleShape,
                                         color = colorScheme.surfaceContainerLowest,
@@ -589,25 +608,93 @@ fun TransfersScreen(
                                             .clip(CircleShape)
                                             .clickable {
                                                 hapticTap()
-                                                onOpenFile(item.savedUri, item.mimeType)
+                                                onReshareItems(listOf(item))
                                             }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
-                                                imageVector = JholokIcons.OpenExternal,
-                                                contentDescription = "খুলুন",
+                                                imageVector = JholokIcons.Share,
+                                                contentDescription = "পাঠান",
                                                 tint = colorScheme.primary,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
-                                                text = "খুলুন",
+                                                text = "পাঠান",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = colorScheme.onSurface
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colorScheme.primary,
+                                        modifier = Modifier
+                                            .expressivePress()
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                hapticTap()
+                                                onReshareItems(listOf(item))
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = JholokIcons.Share,
+                                                contentDescription = "পাঠান",
+                                                tint = colorScheme.onPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "পাঠান",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+
+                                    if (canOpen) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colorScheme.surfaceContainerLowest,
+                                            modifier = Modifier
+                                                .expressivePress()
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    hapticTap()
+                                                    onOpenItem(item)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = JholokIcons.OpenExternal,
+                                                    contentDescription = "খুলুন",
+                                                    tint = colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "খুলুন",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -626,7 +713,7 @@ fun TransfersScreen(
                                         }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -639,7 +726,9 @@ fun TransfersScreen(
                                         Text(
                                             text = "মুছুন",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = colorScheme.onErrorContainer
+                                            color = colorScheme.onErrorContainer,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -736,9 +825,9 @@ fun TransfersScreen(
         VaultPreviewDialog(
             item = item,
             onDismiss = { previewItem = null },
-            onOpenFile = { uri, mime ->
+            onOpenItem = {
                 previewItem = null
-                onOpenFile(uri, mime)
+                onOpenItem(item)
             },
             onOpenGallery = {
                 previewItem = null
@@ -853,7 +942,7 @@ private fun VaultThumbnailPreview(
 private fun VaultPreviewDialog(
     item: TransferItem,
     onDismiss: () -> Unit,
-    onOpenFile: (Uri, String) -> Unit,
+    onOpenItem: () -> Unit,
     onOpenGallery: () -> Unit,
     onReshare: () -> Unit,
     onRequestDelete: () -> Unit,
@@ -862,7 +951,11 @@ private fun VaultPreviewDialog(
     val colorScheme = MaterialTheme.colorScheme
     val extras = JholokThemeExtras.colors
     val isMedia = item.category == FileCategory.PHOTOS || item.category == FileCategory.VIDEOS
-    val dirLabel = if (item.direction == TransferDirection.RECEIVING) "রিসিভ করা হয়েছে" else "পাঠানো হয়েছে"
+    val isApk = item.category == FileCategory.APPS ||
+        item.fileName.endsWith(".apk", ignoreCase = true) ||
+        item.savedPath?.endsWith(".apk", ignoreCase = true) == true
+    val canOpen = item.savedUri != null || !item.savedPath.isNullOrBlank()
+    val dirLabel = if (item.direction == TransferDirection.RECEIVING) "রিসিভ" else "পাঠানো"
     val statusLabel = when (item.status) {
         TransferStatus.COMPLETED -> "সম্পন্ন"
         TransferStatus.CANCELLED -> "বাতিল"
@@ -880,8 +973,8 @@ private fun VaultPreviewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -889,7 +982,11 @@ private fun VaultPreviewDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isMedia) "মিডিয়া প্রিভিউ" else "ফাইল তথ্য",
+                        text = when {
+                            isApk -> "অ্যাপ (APK) প্রিভিউ"
+                            isMedia -> "মিডিয়া প্রিভিউ"
+                            else -> "ফাইল তথ্য"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onSurface
@@ -915,19 +1012,17 @@ private fun VaultPreviewDialog(
                     }
                 }
 
-                // Preview Canvas
+                // Preview Canvas (concentric inner radius)
                 val previewShape = RoundedCornerShape(JholokRadii.LargeIncreased)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 140.dp, max = 280.dp)
+                        .heightIn(min = 148.dp, max = 280.dp)
                         .clip(previewShape)
                         .background(colorScheme.surfaceContainer)
-                        .clickable(enabled = item.savedUri != null) {
-                            item.savedUri?.let { uri ->
-                                onTapFeedback()
-                                onOpenFile(uri, item.mimeType)
-                            }
+                        .clickable(enabled = canOpen) {
+                            onTapFeedback()
+                            onOpenItem()
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -1018,50 +1113,115 @@ private fun VaultPreviewDialog(
                     )
                 }
 
-                // Primary Actions Row: Reshare + Open / Gallery
+                // Primary Actions Row (zero clipping/wrapping!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            onTapFeedback()
-                            onReshare()
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .expressivePress()
-                    ) {
-                        Icon(
-                            imageVector = JholokIcons.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("আবার পাঠান")
-                    }
-
-                    if (item.savedUri != null) {
-                        FilledTonalButton(
+                    if (isApk && canOpen) {
+                        Button(
                             onClick = {
                                 onTapFeedback()
-                                onOpenFile(item.savedUri, item.mimeType)
+                                onOpenItem()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .expressivePress()
                         ) {
                             Icon(
-                                imageVector = if (isMedia) JholokIcons.Gallery else JholokIcons.OpenExternal,
+                                imageVector = JholokIcons.Download,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isMedia) "গ্যালারি/খুলুন" else "খুলুন")
+                            Text(
+                                text = "ইনস্টল",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onTapFeedback()
+                                onReshare()
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .expressivePress()
+                        ) {
+                            Icon(
+                                imageVector = JholokIcons.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "পাঠান",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                onTapFeedback()
+                                onReshare()
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .expressivePress()
+                        ) {
+                            Icon(
+                                imageVector = JholokIcons.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "পাঠান",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (canOpen) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onTapFeedback()
+                                    onOpenItem()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .expressivePress()
+                            ) {
+                                Icon(
+                                    imageVector = if (isMedia) JholokIcons.Gallery else JholokIcons.OpenExternal,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isMedia) "গ্যালারি" else "খুলুন",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1069,7 +1229,8 @@ private fun VaultPreviewDialog(
                 // Secondary Actions Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isMedia) {
                         OutlinedButton(
@@ -1078,11 +1239,18 @@ private fun VaultPreviewDialog(
                                 onOpenGallery()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .heightIn(min = 44.dp)
                         ) {
-                            Text("সব গ্যালারি দেখুন", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "সব গ্যালারি দেখুন",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     TextButton(
@@ -1102,6 +1270,8 @@ private fun VaultPreviewDialog(
                         Text(
                             text = "মুছুন",
                             color = colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false,
                             textAlign = TextAlign.Center
                         )
                     }

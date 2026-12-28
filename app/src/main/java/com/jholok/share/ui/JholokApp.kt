@@ -238,7 +238,7 @@ fun JholokApp(
                         AppTab.TRANSFERS -> TransfersScreen(
                             snapshot = engineState,
                             hapticsEnabled = prefs.hapticsEnabled,
-                            onOpenFile = { uri, mime -> viewModel.openReceivedFile(uri, mime) },
+                            onOpenItem = { item -> viewModel.openVaultItem(item) },
                             onOpenGallery = { viewModel.openDeviceGallery() },
                             onGoToFiles = { viewModel.selectTab(AppTab.FILES) },
                             onReshareItems = { items -> viewModel.reshareVaultItems(items) },

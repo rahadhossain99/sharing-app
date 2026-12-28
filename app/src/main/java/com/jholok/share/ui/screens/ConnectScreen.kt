@@ -667,11 +667,17 @@ fun ConnectScreen(
                                 onRejectIncoming()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
                         ) {
-                            Text("বাতিল")
+                            Text(
+                                text = "বাতিল",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Button(
                             onClick = {
@@ -679,6 +685,7 @@ fun ConnectScreen(
                                 onAcceptIncoming()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -690,7 +697,12 @@ fun ConnectScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("গ্রহণ করুন")
+                            Text(
+                                text = "গ্রহণ করুন",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
