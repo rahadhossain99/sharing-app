@@ -18,8 +18,8 @@ android {
         applicationId = "com.jholok.share"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "4.0.0"
+        versionCode = 7
+        versionName = "4.1.0"
 
         vectorDrawables {
             useSupportLibrary = true

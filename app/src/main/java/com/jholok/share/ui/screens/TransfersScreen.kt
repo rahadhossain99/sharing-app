@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -15,9 +16,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -51,10 +54,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
+import com.jholok.share.media.rememberApkIcon
+import com.jholok.share.media.rememberVideoThumbnail
 import com.jholok.share.model.EngineSnapshot
 import com.jholok.share.model.FileCategory
 import com.jholok.share.model.TransferDirection
@@ -79,6 +90,8 @@ fun TransfersScreen(
     snapshot: EngineSnapshot,
     hapticsEnabled: Boolean,
     onOpenFile: (Uri, String) -> Unit,
+    onOpenGallery: () -> Unit,
+    onGoToFiles: () -> Unit,
     onReshareItems: (List<TransferItem>) -> Unit,
     onRemoveItem: (itemId: String, deleteFromDevice: Boolean) -> Unit,
     onRemoveItems: (itemIds: Set<String>, deleteFromDevice: Boolean) -> Unit,
@@ -93,6 +106,7 @@ fun TransfersScreen(
     var activeFilter by rememberSaveable { mutableStateOf(VaultFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedVaultIds by remember { mutableStateOf(setOf<String>()) }
+    var previewItem by remember { mutableStateOf<TransferItem?>(null) }
     var pendingDeleteSingle by remember { mutableStateOf<TransferItem?>(null) }
     var pendingDeleteBatch by remember { mutableStateOf(false) }
 
@@ -133,19 +147,64 @@ fun TransfersScreen(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 148.dp + navBarBottomPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header
+            // Header + Quick Actions (Send Files & Open Gallery)
             item {
-                Column {
-                    Text(
-                        text = "ট্রান্সফার ও ভল্ট",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colorScheme.onSurface
-                    )
-                    Text(
-                        text = "রিসিভ করা সব ফাইল এখানে গুছিয়ে থাকবে — এক ট্যাপে আবার শেয়ার বা মুছুন",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Text(
+                            text = "ট্রান্সফার ও ভল্ট",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "রিসিভ করা ছবি, ভিডিও ও ফাইল প্রিভিউ করুন — এক ট্যাপে পাঠান বা গ্যালারিতে খুলুন",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                hapticTap()
+                                onGoToFiles()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .expressivePress()
+                        ) {
+                            Icon(
+                                imageVector = JholokIcons.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ফাইল পাঠান", style = MaterialTheme.typography.labelLarge)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                hapticTap()
+                                onOpenGallery()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .expressivePress()
+                        ) {
+                            Icon(
+                                imageVector = JholokIcons.Gallery,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("গ্যালারি খুলুন", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
 
@@ -395,10 +454,8 @@ fun TransfersScreen(
                                             selectedVaultIds + item.id
                                         }
                                     } else {
-                                        item.savedUri?.let { uri ->
-                                            hapticTap()
-                                            onOpenFile(uri, item.mimeType)
-                                        }
+                                        hapticTap()
+                                        previewItem = item
                                     }
                                 },
                                 onLongClick = {
@@ -421,32 +478,22 @@ fun TransfersScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (item.direction == TransferDirection.RECEIVING) {
-                                                extras.successContainer
-                                            } else {
-                                                colorScheme.primaryContainer
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = vaultCategoryIcon(item.category),
-                                        contentDescription = null,
-                                        tint = if (item.direction == TransferDirection.RECEIVING) {
-                                            extras.onSuccessContainer
-                                        } else {
-                                            colorScheme.primary
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                VaultThumbnailPreview(
+                                    item = item,
+                                    size = 54.dp,
+                                    accentContainer = if (item.direction == TransferDirection.RECEIVING) {
+                                        extras.successContainer
+                                    } else {
+                                        colorScheme.primaryContainer
+                                    },
+                                    accentTint = if (item.direction == TransferDirection.RECEIVING) {
+                                        extras.onSuccessContainer
+                                    } else {
+                                        colorScheme.primary
+                                    }
+                                )
 
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(
                                         text = item.fileName,
                                         style = MaterialTheme.typography.titleSmall,
@@ -462,13 +509,38 @@ fun TransfersScreen(
                                         TransferStatus.FAILED -> "ব্যর্থ"
                                         else -> dirLabel
                                     }
-                                    Text(
-                                        text = "$dirLabel • ${formatBytes(item.totalBytes)} • ${item.peerName} • $statusLabel",
-                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (item.direction == TransferDirection.RECEIVING) {
+                                                extras.successContainer
+                                            } else {
+                                                colorScheme.primaryContainer
+                                            }
+                                        ) {
+                                            Text(
+                                                text = dirLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (item.direction == TransferDirection.RECEIVING) {
+                                                    extras.onSuccessContainer
+                                                } else {
+                                                    colorScheme.onPrimaryContainer
+                                                },
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "${formatBytes(item.totalBytes)} • ${item.peerName} • $statusLabel",
+                                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 
@@ -658,6 +730,385 @@ fun TransfersScreen(
             }
         )
     }
+
+    // Lightweight In-App Media & File Preview Modal
+    previewItem?.let { item ->
+        VaultPreviewDialog(
+            item = item,
+            onDismiss = { previewItem = null },
+            onOpenFile = { uri, mime ->
+                previewItem = null
+                onOpenFile(uri, mime)
+            },
+            onOpenGallery = {
+                previewItem = null
+                onOpenGallery()
+            },
+            onReshare = {
+                previewItem = null
+                onReshareItems(listOf(item))
+            },
+            onRequestDelete = {
+                previewItem = null
+                pendingDeleteSingle = item
+            },
+            onTapFeedback = { hapticTap() }
+        )
+    }
+}
+
+@Composable
+private fun VaultThumbnailPreview(
+    item: TransferItem,
+    size: Dp,
+    accentContainer: Color,
+    accentTint: Color,
+    cornerRadius: Dp = 14.dp
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .background(accentContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            item.category == FileCategory.PHOTOS && item.savedUri != null -> {
+                AsyncImage(
+                    model = item.savedUri,
+                    contentDescription = item.fileName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            item.category == FileCategory.VIDEOS && item.savedUri != null -> {
+                val thumb = rememberVideoThumbnail(item.savedUri)
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = item.fileName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.56f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = JholokIcons.Play,
+                            contentDescription = "ভিডিও",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = JholokIcons.Video,
+                        contentDescription = null,
+                        tint = accentTint,
+                        modifier = Modifier.size(size * 0.42f)
+                    )
+                }
+            }
+
+            item.category == FileCategory.APPS && !item.savedPath.isNullOrBlank() -> {
+                val apkIcon = rememberApkIcon(item.savedPath)
+                if (apkIcon != null) {
+                    Image(
+                        bitmap = apkIcon,
+                        contentDescription = item.fileName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = JholokIcons.Apps,
+                        contentDescription = null,
+                        tint = accentTint,
+                        modifier = Modifier.size(size * 0.42f)
+                    )
+                }
+            }
+
+            else -> {
+                Icon(
+                    imageVector = vaultCategoryIcon(item.category),
+                    contentDescription = null,
+                    tint = accentTint,
+                    modifier = Modifier.size(size * 0.42f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultPreviewDialog(
+    item: TransferItem,
+    onDismiss: () -> Unit,
+    onOpenFile: (Uri, String) -> Unit,
+    onOpenGallery: () -> Unit,
+    onReshare: () -> Unit,
+    onRequestDelete: () -> Unit,
+    onTapFeedback: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val extras = JholokThemeExtras.colors
+    val isMedia = item.category == FileCategory.PHOTOS || item.category == FileCategory.VIDEOS
+    val dirLabel = if (item.direction == TransferDirection.RECEIVING) "রিসিভ করা হয়েছে" else "পাঠানো হয়েছে"
+    val statusLabel = when (item.status) {
+        TransferStatus.COMPLETED -> "সম্পন্ন"
+        TransferStatus.CANCELLED -> "বাতিল"
+        TransferStatus.FAILED -> "ব্যর্থ"
+        else -> dirLabel
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(JholokRadii.ExtraLarge),
+            color = colorScheme.surfaceContainerLowest,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isMedia) "মিডিয়া প্রিভিউ" else "ফাইল তথ্য",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                onTapFeedback()
+                                onDismiss()
+                            }
+                    ) {
+                        Icon(
+                            imageVector = JholokIcons.Close,
+                            contentDescription = "বন্ধ করুন",
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(16.dp)
+                        )
+                    }
+                }
+
+                // Preview Canvas
+                val previewShape = RoundedCornerShape(JholokRadii.LargeIncreased)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 140.dp, max = 280.dp)
+                        .clip(previewShape)
+                        .background(colorScheme.surfaceContainer)
+                        .clickable(enabled = item.savedUri != null) {
+                            item.savedUri?.let { uri ->
+                                onTapFeedback()
+                                onOpenFile(uri, item.mimeType)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        item.category == FileCategory.PHOTOS && item.savedUri != null -> {
+                            AsyncImage(
+                                model = item.savedUri,
+                                contentDescription = item.fileName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 280.dp)
+                            )
+                        }
+
+                        item.category == FileCategory.VIDEOS && item.savedUri != null -> {
+                            val thumb = rememberVideoThumbnail(item.savedUri)
+                            if (thumb != null) {
+                                Image(
+                                    bitmap = thumb,
+                                    contentDescription = item.fileName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 10f)
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.62f)
+                            ) {
+                                Icon(
+                                    imageVector = JholokIcons.Play,
+                                    contentDescription = "ভিডিও চালান",
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .padding(14.dp)
+                                        .size(26.dp)
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                VaultThumbnailPreview(
+                                    item = item,
+                                    size = 72.dp,
+                                    accentContainer = if (item.direction == TransferDirection.RECEIVING) {
+                                        extras.successContainer
+                                    } else {
+                                        colorScheme.primaryContainer
+                                    },
+                                    accentTint = if (item.direction == TransferDirection.RECEIVING) {
+                                        extras.onSuccessContainer
+                                    } else {
+                                        colorScheme.primary
+                                    },
+                                    cornerRadius = 20.dp
+                                )
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // File Name & Meta
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = item.fileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$dirLabel • ${formatBytes(item.totalBytes)} • ${item.peerName} • $statusLabel",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Primary Actions Row: Reshare + Open / Gallery
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onTapFeedback()
+                            onReshare()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .expressivePress()
+                    ) {
+                        Icon(
+                            imageVector = JholokIcons.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("আবার পাঠান")
+                    }
+
+                    if (item.savedUri != null) {
+                        FilledTonalButton(
+                            onClick = {
+                                onTapFeedback()
+                                onOpenFile(item.savedUri, item.mimeType)
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .expressivePress()
+                        ) {
+                            Icon(
+                                imageVector = if (isMedia) JholokIcons.Gallery else JholokIcons.OpenExternal,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isMedia) "গ্যালারি/খুলুন" else "খুলুন")
+                        }
+                    }
+                }
+
+                // Secondary Actions Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isMedia) {
+                        OutlinedButton(
+                            onClick = {
+                                onTapFeedback()
+                                onOpenGallery()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                        ) {
+                            Text("সব গ্যালারি দেখুন", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            onTapFeedback()
+                            onRequestDelete()
+                        },
+                        modifier = if (isMedia) Modifier else Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = JholokIcons.Trash,
+                            contentDescription = null,
+                            tint = colorScheme.error,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "মুছুন",
+                            color = colorScheme.error,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -670,6 +1121,7 @@ private fun ActiveTransferRow(
     val progress = if (item.totalBytes > 0L) {
         (item.transferredBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val percent = (progress * 100f).toInt().coerceIn(0, 100)
     val remainingBytes = (item.totalBytes - item.transferredBytes).coerceAtLeast(0L)
     val etaSec = if (item.speedBytesPerSec > 0L) remainingBytes / item.speedBytesPerSec else 0L
 
@@ -688,19 +1140,45 @@ private fun ActiveTransferRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AnimatedTransferBadge(
-                    isSending = item.direction == TransferDirection.SENDING,
-                    color = colorScheme.primary
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.fileName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                if (item.savedUri != null &&
+                    (item.category == FileCategory.PHOTOS || item.category == FileCategory.VIDEOS)
+                ) {
+                    VaultThumbnailPreview(
+                        item = item,
+                        size = 42.dp,
+                        accentContainer = colorScheme.primaryContainer,
+                        accentTint = colorScheme.primary,
+                        cornerRadius = 12.dp
                     )
+                } else {
+                    AnimatedTransferBadge(
+                        isSending = item.direction == TransferDirection.SENDING,
+                        color = colorScheme.primary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = item.fileName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "$percent%",
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.primary
+                        )
+                    }
                     Text(
                         text = "${formatBytes(item.transferredBytes)} / ${formatBytes(item.totalBytes)} • ${formatSpeed(item.speedBytesPerSec)} • ${formatEta(etaSec)}",
                         style = MaterialTheme.typography.labelSmall.tabularNums(),

@@ -16,25 +16,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.jholok.share.model.ConnectionMode
 import com.jholok.share.model.ConnectionState
 import com.jholok.share.model.EngineSnapshot
@@ -59,6 +63,7 @@ import com.jholok.share.ui.theme.formatBytes
 import com.jholok.share.ui.theme.formatSpeed
 import com.jholok.share.ui.theme.tabularNums
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ConnectScreen(
     snapshot: EngineSnapshot,
@@ -66,6 +71,7 @@ fun ConnectScreen(
     onOpenWifiPanel: () -> Unit,
     onRefreshRadar: () -> Unit,
     onConnectNearbyPeer: (NearbyPeer) -> Unit,
+    onCancelConnect: () -> Unit,
     onAcceptIncoming: () -> Unit,
     onRejectIncoming: () -> Unit,
     onOpenTextDrop: () -> Unit,
@@ -76,6 +82,7 @@ fun ConnectScreen(
     val colorScheme = MaterialTheme.colorScheme
     val extras = JholokThemeExtras.colors
     val view = LocalView.current
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     fun hapticTap() {
         if (prefs.hapticsEnabled) {
@@ -88,7 +95,7 @@ fun ConnectScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 116.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 116.dp + navBarBottomPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Brand Header Row
@@ -370,10 +377,13 @@ fun ConnectScreen(
                                 }
                             }
 
-                            // Big Animated Radar Pulse Rings
+                            // Big Animated Radar Pulse Rings with rotating sweep + live device blips
                             RadarPulseRings(
                                 color = if (snapshot.isWifiEnabled) colorScheme.primary else colorScheme.outline,
-                                modifier = Modifier.size(144.dp)
+                                isScanning = snapshot.isWifiEnabled && snapshot.connectionState != ConnectionState.CONNECTING,
+                                isConnecting = snapshot.connectionState == ConnectionState.CONNECTING,
+                                peerCount = snapshot.nearbyPeers.size,
+                                modifier = Modifier.size(164.dp)
                             )
 
                             if (!snapshot.isWifiEnabled) {
@@ -389,7 +399,9 @@ fun ConnectScreen(
                                         onOpenWifiPanel()
                                     },
                                     shape = CircleShape,
-                                    modifier = Modifier.expressivePress()
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .expressivePress()
                                 ) {
                                     Icon(
                                         imageVector = JholokIcons.Wifi,
@@ -399,15 +411,49 @@ fun ConnectScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Wi-Fi অন করুন")
                                 }
+                            } else if (snapshot.connectionState == ConnectionState.CONNECTING) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = snapshot.statusMessage ?: "অন্য ফোনের এক্সেপ্ট করার জন্য অপেক্ষা করছে…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorScheme.primary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    LinearWavyProgressIndicator(
+                                        color = colorScheme.primary,
+                                        trackColor = colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 24.dp)
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            hapticTap()
+                                            onCancelConnect()
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier.height(42.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = JholokIcons.Close,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("বাতিল করুন")
+                                    }
+                                }
                             } else {
                                 Text(
-                                    text = when {
-                                        snapshot.connectionState == ConnectionState.CONNECTING ->
-                                            snapshot.statusMessage ?: "অন্য ফোনের এক্সেপ্ট করার জন্য অপেক্ষা করছে…"
-                                        snapshot.nearbyPeers.isNotEmpty() ->
-                                            "${snapshot.nearbyPeers.size}টি কাছাকাছি ফোন পাওয়া গেছে — ট্যাপ করে কানেক্ট করুন"
-                                        else ->
-                                            "দুই ফোনে শুধু Wi-Fi অন রেখে ঝলক খুলুন — বাসায় বা বাইরে সব জায়গায় এখানে ফোন ভেসে উঠবে…"
+                                    text = if (snapshot.nearbyPeers.isNotEmpty()) {
+                                        "${snapshot.nearbyPeers.size}টি কাছাকাছি ফোন পাওয়া গেছে — ট্যাপ করে কানেক্ট করুন"
+                                    } else {
+                                        "দুই ফোনে শুধু Wi-Fi অন রেখে ঝলক খুলুন — বাসায় বা বাইরে সব জায়গায় এখানে ফোন ভেসে উঠবে…"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colorScheme.onSurfaceVariant,
@@ -430,11 +476,12 @@ fun ConnectScreen(
                                 }
                             }
 
-                            // Discovered Nearby Phones (Both Same Wi-Fi LAN + Wi-Fi Direct!)
+                            // Discovered Nearby Phones (Strictly 1 card per physical phone!)
+                            val isBusyConnecting = snapshot.connectionState == ConnectionState.CONNECTING
                             if (snapshot.nearbyPeers.isNotEmpty()) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     snapshot.nearbyPeers.forEachIndexed { idx, peer ->
                                         val shape = connectedGroupShape(idx, snapshot.nearbyPeers.size)
@@ -443,14 +490,19 @@ fun ConnectScreen(
                                         } else {
                                             "একই Wi-Fi"
                                         }
+                                        val subtitle = if (peer.ip.isNotBlank()) {
+                                            "$badgeLabel • ${peer.ip}"
+                                        } else {
+                                            "$badgeLabel • ট্যাপ করে কানেক্ট করুন"
+                                        }
                                         Surface(
                                             shape = shape,
                                             color = colorScheme.surfaceContainerLowest,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .expressivePress()
+                                                .expressivePress(enabled = !isBusyConnecting)
                                                 .clip(shape)
-                                                .clickable {
+                                                .clickable(enabled = !isBusyConnecting) {
                                                     hapticTap()
                                                     onConnectNearbyPeer(peer)
                                                 }
@@ -468,24 +520,40 @@ fun ConnectScreen(
                                                     modifier = Modifier.weight(1f)
                                                 ) {
                                                     Box(
-                                                        modifier = Modifier
-                                                            .size(44.dp)
-                                                            .clip(CircleShape)
-                                                            .background(colorScheme.primaryContainer),
+                                                        modifier = Modifier.size(46.dp),
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        Icon(
-                                                            imageVector = if (peer.mode == ConnectionMode.WIFI_DIRECT) {
-                                                                JholokIcons.Hotspot
-                                                            } else {
-                                                                JholokIcons.Wifi
-                                                            },
-                                                            contentDescription = null,
-                                                            tint = colorScheme.primary,
-                                                            modifier = Modifier.size(20.dp)
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(44.dp)
+                                                                .clip(CircleShape)
+                                                                .background(colorScheme.primaryContainer),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (peer.mode == ConnectionMode.WIFI_DIRECT) {
+                                                                    JholokIcons.Hotspot
+                                                                } else {
+                                                                    JholokIcons.Wifi
+                                                                },
+                                                                contentDescription = null,
+                                                                tint = colorScheme.primary,
+                                                                modifier = Modifier.size(20.dp)
+                                                            )
+                                                        }
+                                                        // Online signal dot
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .size(12.dp)
+                                                                .clip(CircleShape)
+                                                                .background(colorScheme.surfaceContainerLowest)
+                                                                .padding(2.dp)
+                                                                .clip(CircleShape)
+                                                                .background(extras.onSuccessContainer)
                                                         )
                                                     }
-                                                    Column {
+                                                    Column(modifier = Modifier.weight(1f)) {
                                                         Text(
                                                             text = peer.deviceName,
                                                             style = MaterialTheme.typography.titleMedium,
@@ -495,21 +563,24 @@ fun ConnectScreen(
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                         Text(
-                                                            text = "$badgeLabel • ট্যাপ করে কানেক্ট করুন",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = colorScheme.primary
+                                                            text = subtitle,
+                                                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                                            color = colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
                                                 }
+                                                Spacer(modifier = Modifier.width(8.dp))
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = colorScheme.primary
+                                                    color = if (isBusyConnecting) colorScheme.surfaceContainerHigh else colorScheme.primary
                                                 ) {
                                                     Text(
-                                                        text = "কানেক্ট",
+                                                        text = if (isBusyConnecting) "অপেক্ষা…" else "কানেক্ট",
                                                         style = MaterialTheme.typography.labelLarge,
-                                                        color = colorScheme.onPrimary,
-                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                        color = if (isBusyConnecting) colorScheme.onSurfaceVariant else colorScheme.onPrimary,
+                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                                                     )
                                                 }
                                             }
@@ -524,44 +595,107 @@ fun ConnectScreen(
         }
     }
 
-    // Incoming Connection Request Dialog (Accept / Decline)
+    // Expressive Incoming Connection Request Modal (Accept / Decline)
     snapshot.incomingRequest?.let { req ->
-        AlertDialog(
-            onDismissRequest = { onRejectIncoming() },
-            title = {
-                Text(
-                    text = "কানেকশন অনুরোধ",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            },
-            text = {
-                Text(
-                    text = "\"${req.deviceName}\" আপনার ফোনের সাথে অফলাইনে যুক্ত হতে চায়। গ্রহণ করলেই দুজনে ফাইল পাঠাতে পারবেন।",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        hapticTap()
-                        onAcceptIncoming()
-                    },
-                    shape = CircleShape
+        val modeLabel = when (req.mode) {
+            ConnectionMode.WIFI_DIRECT -> "Wi-Fi Direct"
+            ConnectionMode.HOTSPOT -> "অফলাইন হটস্পট"
+            ConnectionMode.LAN -> "একই Wi-Fi"
+        }
+        Dialog(onDismissRequest = { onRejectIncoming() }) {
+            Surface(
+                shape = RoundedCornerShape(JholokRadii.ExtraLarge),
+                color = colorScheme.surfaceContainerLowest,
+                tonalElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("গ্রহণ করুন")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        hapticTap()
-                        onRejectIncoming()
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (req.mode == ConnectionMode.WIFI_DIRECT) JholokIcons.Hotspot else JholokIcons.Wifi,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
+                        )
                     }
-                ) {
-                    Text("বাতিল")
+
+                    Text(
+                        text = "কানেকশন অনুরোধ",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface
+                    )
+
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "${req.deviceName} • $modeLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "\"${req.deviceName}\" আপনার ফোনের সাথে অফলাইনে যুক্ত হতে চায়। গ্রহণ করলেই দুজনে দ্রুত ফাইল ও ছবি পাঠাতে পারবেন।",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                hapticTap()
+                                onRejectIncoming()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("বাতিল")
+                        }
+                        Button(
+                            onClick = {
+                                hapticTap()
+                                onAcceptIncoming()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .expressivePress()
+                        ) {
+                            Icon(
+                                imageVector = JholokIcons.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("গ্রহণ করুন")
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 }
 
