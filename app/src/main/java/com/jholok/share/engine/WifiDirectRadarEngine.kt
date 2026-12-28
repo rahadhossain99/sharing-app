@@ -145,7 +145,9 @@ class WifiDirectRadarEngine(
         val mgr = p2pManager ?: return
         if (channel == null) {
             channel = runCatching {
-                mgr.initialize(appContext, Looper.getMainLooper(), null)
+                mgr.initialize(appContext, Looper.getMainLooper()) {
+                    channel = null
+                }
             }.getOrNull()
         }
         registerReceiverIfNeeded()
@@ -229,6 +231,10 @@ class WifiDirectRadarEngine(
             runCatching { appContext.unregisterReceiver(p2pReceiver) }
             receiverRegistered = false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            runCatching { channel?.close() }
+        }
+        channel = null
         _peers.value = emptyList()
     }
 

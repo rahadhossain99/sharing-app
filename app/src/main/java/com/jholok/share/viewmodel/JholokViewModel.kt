@@ -20,11 +20,14 @@ import com.jholok.share.model.PickableFile
 import com.jholok.share.model.QrPayload
 import com.jholok.share.model.TransferItem
 import com.jholok.share.model.UserPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class JholokViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -70,12 +73,13 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private var loadFilesJob: Job? = null
+
     init {
         val p = prefs.value
         transferEngine.setAutoSaveToGallery(p.autoSaveToGallery)
         transferEngine.setChunkSizeBytes(p.chunkSizeBytes)
         transferEngine.updateDeviceName(p.deviceName)
-        refreshRadar()
         refreshFiles()
         refreshStorage()
     }
@@ -100,11 +104,18 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         val cat = _selectedCategory.value
         val sort = _fileSortOrder.value
         val includeSys = prefs.value.includeSystemApps
-        viewModelScope.launch {
+        loadFilesJob?.cancel()
+        val job = viewModelScope.launch {
             _isLoadingFiles.value = true
-            _categoryFiles.value = mediaRepository.loadCategory(cat, sort, includeSys)
-            _isLoadingFiles.value = false
+            try {
+                _categoryFiles.value = mediaRepository.loadCategory(cat, sort, includeSys)
+            } finally {
+                if (loadFilesJob === coroutineContext[Job]) {
+                    _isLoadingFiles.value = false
+                }
+            }
         }
+        loadFilesJob = job
     }
 
     fun refreshStorage() {
@@ -135,8 +146,19 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addSystemPickedUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val app = getApplication<Application>()
         viewModelScope.launch {
-            val resolved = mediaRepository.resolvePickedUris(uris)
+            val resolved = withContext(Dispatchers.IO) {
+                uris.forEach { uri ->
+                    runCatching {
+                        app.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+                mediaRepository.resolvePickedUris(uris)
+            }
             if (resolved.isEmpty()) return@launch
             _selectedFiles.update { current ->
                 val mutable = current.toMutableMap()
@@ -178,7 +200,7 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (engineState.value.connectionState != ConnectionState.CONNECTED) {
-            _toastMessage.value = "আগে QR স্ক্যান বা রাডার দিয়ে অন্য ফোনের সাথে কানেক্ট করুন"
+            _toastMessage.value = "আগে রাডার দিয়ে অন্য ফোনের সাথে কানেক্ট করুন"
             _selectedTab.value = AppTab.CONNECT
             return
         }
@@ -195,17 +217,21 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun reshareVaultItems(items: List<TransferItem>) {
         if (items.isEmpty()) return
-        val pickables = items.mapNotNull { transferEngine.vault.toPickableFile(it) }
-        if (pickables.isEmpty()) {
-            _toastMessage.value = "এই ফাইলটি আর ডিভাইসে পাওয়া যাচ্ছে না"
-            return
-        }
+        viewModelScope.launch {
+            val pickables = withContext(Dispatchers.IO) {
+                items.mapNotNull { transferEngine.vault.toPickableFile(it) }
+            }
+            if (pickables.isEmpty()) {
+                _toastMessage.value = "এই ফাইলটি আর ডিভাইসে পাওয়া যাচ্ছে না"
+                return@launch
+            }
 
-        if (engineState.value.connectionState == ConnectionState.CONNECTED) {
-            transferEngine.sendFiles(pickables)
-            _toastMessage.value = "${pickables.size}টি ফাইল আবার পাঠানো শুরু হয়েছে"
-        } else {
-            shareViaAndroidSheet(pickables)
+            if (engineState.value.connectionState == ConnectionState.CONNECTED) {
+                transferEngine.sendFiles(pickables)
+                _toastMessage.value = "${pickables.size}টি ফাইল আবার পাঠানো শুরু হয়েছে"
+            } else {
+                shareViaAndroidSheet(pickables)
+            }
         }
     }
 
@@ -279,9 +305,8 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disconnect() {
-        transferEngine.disconnect()
+        transferEngine.disconnectAndRestartRadar(prefs.value.deviceName)
         _toastMessage.value = "সংযোগ বিচ্ছিন্ন করা হয়েছে"
-        refreshRadar()
     }
 
     fun updatePrefs(transform: (UserPrefs) -> UserPrefs) {
@@ -325,7 +350,8 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        transferEngine.disconnect()
+        loadFilesJob?.cancel()
+        transferEngine.release()
         soundFeedback.release()
         super.onCleared()
     }

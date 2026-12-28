@@ -45,8 +45,8 @@ class OfflineRadarDiscovery(
     private var listenJob: Job? = null
     private var multicastListenJob: Job? = null
     private var pruneJob: Job? = null
-    private var listenSocket: DatagramSocket? = null
-    private var multicastSocket: MulticastSocket? = null
+    @Volatile private var listenSocket: DatagramSocket? = null
+    @Volatile private var multicastSocket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
     data class AdvertisedBeacon(
@@ -130,6 +130,10 @@ class OfflineRadarDiscovery(
                 bind(InetSocketAddress(port))
             }
         }.getOrNull() ?: return
+        if (!running) {
+            runCatching { socket.close() }
+            return
+        }
         listenSocket = socket
 
         val buffer = ByteArray(2048)
@@ -160,6 +164,14 @@ class OfflineRadarDiscovery(
                 joinGroup(group)
             }
         }.getOrNull() ?: return
+        if (!running) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                socket.leaveGroup(group)
+            }
+            runCatching { socket.close() }
+            return
+        }
         multicastSocket = socket
 
         val buffer = ByteArray(2048)

@@ -10,9 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -31,10 +36,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +69,9 @@ fun SettingsScreen(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val view = LocalView.current
-    var deviceNameDraft by remember(prefs.deviceName) { mutableStateOf(prefs.deviceName) }
+    var deviceNameDraft by rememberSaveable(prefs.deviceName) { mutableStateOf(prefs.deviceName) }
+    var showDeleteAllConfirm by rememberSaveable { mutableStateOf(false) }
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     fun hapticTap() {
         if (prefs.hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -73,8 +81,9 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 116.dp),
+            .background(colorScheme.background)
+            .imePadding(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 116.dp + navBarBottomPadding),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -450,7 +459,7 @@ fun SettingsScreen(
                         Button(
                             onClick = {
                                 hapticTap()
-                                onClearHistory(true)
+                                showDeleteAllConfirm = true
                             },
                             shape = RoundedCornerShape(JholokRadii.Large),
                             colors = ButtonDefaults.buttonColors(
@@ -465,6 +474,36 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showDeleteAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            title = { Text("সব ফাইল মুছে ফেলবেন?") },
+            text = {
+                Text("এটি আপনার ট্রান্সফার ইতিহাস এবং ডিভাইসে সেভ করা ঝলকের সব ফাইল স্থায়ীভাবে মুছে ফেলবে।")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteAllConfirm = false
+                        hapticTap()
+                        onClearHistory(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.error,
+                        contentColor = colorScheme.onError
+                    )
+                ) {
+                    Text("হ্যাঁ, মুছুন")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllConfirm = false }) {
+                    Text("বাতিল")
+                }
+            }
+        )
     }
 }
 

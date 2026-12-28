@@ -13,9 +13,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,9 +88,10 @@ fun TransfersScreen(
     val colorScheme = MaterialTheme.colorScheme
     val extras = JholokThemeExtras.colors
     val view = LocalView.current
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
-    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by rememberSaveable { mutableStateOf(VaultFilter.ALL) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedVaultIds by remember { mutableStateOf(setOf<String>()) }
     var pendingDeleteSingle by remember { mutableStateOf<TransferItem?>(null) }
     var pendingDeleteBatch by remember { mutableStateOf(false) }
@@ -108,7 +114,7 @@ fun TransfersScreen(
                 item.fileName.contains(q, ignoreCase = true) ||
                 item.peerName.contains(q, ignoreCase = true)
             matchesFilter && matchesSearch
-        }
+        }.distinctBy { it.id }
     }
 
     fun hapticTap() {
@@ -120,10 +126,11 @@ fun TransfersScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
+            .imePadding()
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 148.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 148.dp + navBarBottomPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header

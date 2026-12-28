@@ -19,6 +19,7 @@ class TransferForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            isRunning = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -27,8 +28,8 @@ class TransferForegroundService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "ঝলক ট্রান্সফার চলছে"
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: "ফাইল দ্রুত আদান-প্রদান হচ্ছে…"
 
-        ensureChannel()
-        val notification = buildNotification(title, text)
+        ensureChannel(this)
+        val notification = buildNotification(this, title, text)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -40,48 +41,24 @@ class TransferForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            isRunning = true
         } catch (_: Exception) {
-            // Avoid crashing if foreground start is restricted in background
+            isRunning = false
+            stopSelf()
         }
 
         return START_NOT_STICKY
     }
 
-    private fun ensureChannel() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "ঝলক ফাইল ট্রান্সফার",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "অফলাইন ফাইল শেয়ারিং চলাকালীন নোটিফিকেশন"
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(channel)
-        }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        isRunning = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(pendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+    override fun onDestroy() {
+        isRunning = false
+        super.onDestroy()
     }
 
     companion object {
@@ -91,16 +68,69 @@ class TransferForegroundService : Service() {
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_TEXT = "extra_text"
 
+        @Volatile
+        private var isRunning: Boolean = false
+
+        private fun ensureChannel(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "ঝলক ফাইল ট্রান্সফার",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "অফলাইন ফাইল শেয়ারিং চলাকালীন নোটিফিকেশন"
+                    setShowBadge(false)
+                }
+                manager.createNotificationChannel(channel)
+            }
+        }
+
+        private fun buildNotification(context: Context, title: String, text: String): Notification {
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pendingIntent)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
+
         fun start(context: Context, title: String, text: String) {
-            val intent = Intent(context.applicationContext, TransferForegroundService::class.java).apply {
+            val appContext = context.applicationContext
+            if (isRunning) {
+                try {
+                    ensureChannel(appContext)
+                    val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    manager?.notify(NOTIFICATION_ID, buildNotification(appContext, title, text))
+                } catch (_: Exception) {
+                    // Safe ignore if notification update fails
+                }
+                return
+            }
+
+            val intent = Intent(appContext, TransferForegroundService::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TEXT, text)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.applicationContext.startForegroundService(intent)
+                    appContext.startForegroundService(intent)
                 } else {
-                    context.applicationContext.startService(intent)
+                    appContext.startService(intent)
                 }
             } catch (_: Exception) {
                 // Safe ignore on restricted background starts
@@ -108,6 +138,7 @@ class TransferForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            isRunning = false
             val intent = Intent(context.applicationContext, TransferForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
