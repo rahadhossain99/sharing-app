@@ -18,8 +18,8 @@ android {
         applicationId = "com.jholok.share"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "3.0.0"
+        versionCode = 6
+        versionName = "4.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -31,9 +31,9 @@ android {
             val keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "jholok123"
-                keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "jholok"
-                keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "jholok123"
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "jholok123"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "jholok"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: "jholok123"
             }
             enableV1Signing = true
             enableV2Signing = true
@@ -97,13 +97,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3:1.5.0")
-    implementation("com.google.zxing:core:3.5.3")
-    implementation("androidx.camera:camera-core:1.4.2")
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
-    
+
     // Fast MediaStore Thumbnails
     implementation("io.coil-kt:coil-compose:2.7.0")
 }

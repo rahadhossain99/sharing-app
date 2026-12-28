@@ -1,9 +1,9 @@
 # sharing-app
 
-> **Zip2Git** অ্যান্ড্রয়েড অ্যাপের মাধ্যমে `jholok-android-apk-v3.zip` থেকে স্বয়ংক্রিয়ভাবে আপলোড করা হয়েছে।
+> **Zip2Git** অ্যান্ড্রয়েড অ্যাপের মাধ্যমে `jholok-android-apk-v4.zip` থেকে স্বয়ংক্রিয়ভাবে আপলোড করা হয়েছে।
 
 ## প্রজেক্ট সারসংক্ষেপ
-- **মোট ফাইল:** 43টি (350.2 KB)
+- **মোট ফাইল:** 45টি (366.4 KB)
 - **ব্রাঞ্চ:** `main`
 - **jsDelivr CDN লিংক:** `https://cdn.jsdelivr.net/gh/rahadhossain99/sharing-app@main/`
 
@@ -30,21 +30,23 @@
 - `app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png` (2.4 KB)
 - `app/src/main/java/com/jholok/share/MainActivity.kt` (1.9 KB)
 - `app/src/main/java/com/jholok/share/model/ShareModels.kt` (7.2 KB)
-- `app/src/main/java/com/jholok/share/engine/JholokTransferEngine.kt` (58.8 KB)
+- `app/src/main/java/com/jholok/share/engine/JholokTransferEngine.kt` (59.5 KB)
 - `app/src/main/java/com/jholok/share/engine/NetworkHelper.kt` (12.5 KB)
-- `app/src/main/java/com/jholok/share/engine/OfflineRadarDiscovery.kt` (7.6 KB)
+- `app/src/main/java/com/jholok/share/engine/NsdRadarDiscovery.kt` (7.0 KB)
+- `app/src/main/java/com/jholok/share/engine/OfflineRadarDiscovery.kt` (9.8 KB)
 - `app/src/main/java/com/jholok/share/engine/TransferForegroundService.kt` (4.4 KB)
 - `app/src/main/java/com/jholok/share/engine/TransferHistoryStore.kt` (8.3 KB)
-- `app/src/main/java/com/jholok/share/engine/WifiDirectRadarEngine.kt` (9.5 KB)
+- `app/src/main/java/com/jholok/share/engine/WifiDirectRadarEngine.kt` (9.6 KB)
 - `app/src/main/java/com/jholok/share/media/AppIconLoader.kt` (3.5 KB)
 - `app/src/main/java/com/jholok/share/media/MediaRepository.kt` (13.1 KB)
+- `app/src/main/java/com/jholok/share/media/VideoThumbnailLoader.kt` (4.1 KB)
 - `app/src/main/java/com/jholok/share/data/PrefsStore.kt` (2.9 KB)
 - `app/src/main/java/com/jholok/share/viewmodel/JholokViewModel.kt` (13.2 KB)
-- `app/src/main/java/com/jholok/share/ui/JholokApp.kt` (15.1 KB)
+- `app/src/main/java/com/jholok/share/ui/JholokApp.kt` (15.6 KB)
 - `app/src/main/java/com/jholok/share/ui/theme/JholokTheme.kt` (12.9 KB)
 - `app/src/main/java/com/jholok/share/ui/icons/JholokIcons.kt` (15.8 KB)
 - `app/src/main/java/com/jholok/share/ui/screens/ConnectScreen.kt` (30.7 KB)
-- `app/src/main/java/com/jholok/share/ui/screens/FilesScreen.kt` (25.7 KB)
+- `app/src/main/java/com/jholok/share/ui/screens/FilesScreen.kt` (27.4 KB)
 - `app/src/main/java/com/jholok/share/ui/screens/SettingsScreen.kt` (23.6 KB)
 - `app/src/main/java/com/jholok/share/ui/screens/TransfersScreen.kt` (35.9 KB)
 - `app/src/main/java/com/jholok/share/ui/components/ExpressiveMotion.kt` (7.4 KB)

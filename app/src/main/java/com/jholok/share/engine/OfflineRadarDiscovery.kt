@@ -19,15 +19,19 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * High-frequency Offline UDP Broadcast + Multicast Radar (700ms pulse).
+ */
 class OfflineRadarDiscovery(
     private val context: Context,
     private val scope: CoroutineScope,
     private val port: Int = RADAR_UDP_PORT,
-    private val beaconIntervalMs: Long = 1_600L,
+    private val beaconIntervalMs: Long = 700L,
     private val peerTtlMs: Long = 6_500L
 ) {
     private val peersMap = ConcurrentHashMap<String, NearbyPeer>()
@@ -39,8 +43,10 @@ class OfflineRadarDiscovery(
 
     private var broadcastJob: Job? = null
     private var listenJob: Job? = null
+    private var multicastListenJob: Job? = null
     private var pruneJob: Job? = null
     private var listenSocket: DatagramSocket? = null
+    private var multicastSocket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
     data class AdvertisedBeacon(
@@ -57,7 +63,8 @@ class OfflineRadarDiscovery(
         running = true
         acquireMulticastLock()
 
-        listenJob = scope.launch(Dispatchers.IO) { runListener() }
+        listenJob = scope.launch(Dispatchers.IO) { runBroadcastListener() }
+        multicastListenJob = scope.launch(Dispatchers.IO) { runMulticastListener() }
         broadcastJob = scope.launch(Dispatchers.IO) { runBroadcaster() }
         pruneJob = scope.launch(Dispatchers.Default) { runPruner() }
     }
@@ -70,9 +77,12 @@ class OfflineRadarDiscovery(
         running = false
         broadcastJob?.cancel()
         listenJob?.cancel()
+        multicastListenJob?.cancel()
         pruneJob?.cancel()
         runCatching { listenSocket?.close() }
+        runCatching { multicastSocket?.close() }
         listenSocket = null
+        multicastSocket = null
         releaseMulticastLock()
         peersMap.clear()
         _peers.value = emptyList()
@@ -86,6 +96,8 @@ class OfflineRadarDiscovery(
             }
         }.getOrNull() ?: return
 
+        val multicastGroup = runCatching { InetAddress.getByName(MULTICAST_GROUP_IP) }.getOrNull()
+
         try {
             while (scope.isActive && running) {
                 val state = advertisedState
@@ -96,6 +108,11 @@ class OfflineRadarDiscovery(
                             sendSocket.send(DatagramPacket(bytes, bytes.size, addr, port))
                         }
                     }
+                    if (multicastGroup != null) {
+                        runCatching {
+                            sendSocket.send(DatagramPacket(bytes, bytes.size, multicastGroup, MULTICAST_PORT))
+                        }
+                    }
                 }
                 delay(beaconIntervalMs)
             }
@@ -104,12 +121,12 @@ class OfflineRadarDiscovery(
         }
     }
 
-    private suspend fun runListener() {
+    private suspend fun runBroadcastListener() {
         val socket = runCatching {
             DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
-                soTimeout = 1_500
+                soTimeout = 1_200
                 bind(InetSocketAddress(port))
             }
         }.getOrNull() ?: return
@@ -121,13 +138,7 @@ class OfflineRadarDiscovery(
                 val packet = DatagramPacket(buffer, buffer.size)
                 try {
                     socket.receive(packet)
-                    val jsonStr = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-                    val peer = decodeBeacon(jsonStr, packet.address.hostAddress) ?: continue
-                    val selfToken = advertisedState?.token
-                    if (peer.token == selfToken) continue
-
-                    peersMap[peer.token] = peer
-                    publishPeers()
+                    handleIncomingPacket(packet)
                 } catch (_: SocketTimeoutException) {
                 } catch (_: Exception) {
                     if (!running) break
@@ -139,9 +150,54 @@ class OfflineRadarDiscovery(
         }
     }
 
+    private suspend fun runMulticastListener() {
+        val group = runCatching { InetAddress.getByName(MULTICAST_GROUP_IP) }.getOrNull() ?: return
+        val socket = runCatching {
+            MulticastSocket(MULTICAST_PORT).apply {
+                reuseAddress = true
+                soTimeout = 1_200
+                @Suppress("DEPRECATION")
+                joinGroup(group)
+            }
+        }.getOrNull() ?: return
+        multicastSocket = socket
+
+        val buffer = ByteArray(2048)
+        try {
+            while (scope.isActive && running) {
+                val packet = DatagramPacket(buffer, buffer.size)
+                try {
+                    socket.receive(packet)
+                    handleIncomingPacket(packet)
+                } catch (_: SocketTimeoutException) {
+                } catch (_: Exception) {
+                    if (!running) break
+                }
+            }
+        } finally {
+            runCatching {
+                @Suppress("DEPRECATION")
+                socket.leaveGroup(group)
+            }
+            runCatching { socket.close() }
+            if (multicastSocket === socket) multicastSocket = null
+        }
+    }
+
+    private fun handleIncomingPacket(packet: DatagramPacket) {
+        val jsonStr = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
+        val peer = decodeBeacon(jsonStr, packet.address?.hostAddress) ?: return
+        val selfToken = advertisedState?.token
+        if (peer.token == selfToken) return
+        if (peer.ip == advertisedState?.ip && peer.port == advertisedState?.tcpPort) return
+
+        peersMap[peer.token] = peer
+        publishPeers()
+    }
+
     private suspend fun runPruner() {
         while (scope.isActive && running) {
-            delay(2_200L)
+            delay(2_000L)
             val now = System.currentTimeMillis()
             val removed = peersMap.entries.removeIf { (_, peer) ->
                 (now - peer.lastSeenMs) > peerTtlMs
@@ -221,5 +277,7 @@ class OfflineRadarDiscovery(
 
     companion object {
         const val RADAR_UDP_PORT = 49221
+        const val MULTICAST_PORT = 49222
+        const val MULTICAST_GROUP_IP = "239.255.49.221"
     }
 }

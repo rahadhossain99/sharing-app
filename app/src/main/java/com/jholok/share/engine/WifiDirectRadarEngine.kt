@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
-import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
@@ -25,9 +24,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Pure Offline Wi-Fi Direct (Wi-Fi P2P) Radar Engine.
- * Works anywhere as long as both phones have their Wi-Fi switch ON —
- * even on different routers, mobile hotspots, or with NO Wi-Fi router at all!
+ * Pure Offline Wi-Fi Direct (Wi-Fi P2P) Radar Engine (v4.0 Fixed for Android 13-16).
+ * Uses RECEIVER_EXPORTED for system Wi-Fi P2P broadcasts + 4.5s active peer polling.
  */
 class WifiDirectRadarEngine(
     context: Context,
@@ -61,34 +59,19 @@ class WifiDirectRadarEngine(
                     _isWifiEnabled.value = enabled || isWifiSwitchOn()
                     if (!enabled) {
                         _peers.value = emptyList()
+                    } else {
+                        triggerSingleDiscover()
                     }
                 }
 
                 WifiManager.WIFI_STATE_CHANGED_ACTION -> {
-                    _isWifiEnabled.value = isWifiSwitchOn()
+                    val on = isWifiSwitchOn()
+                    _isWifiEnabled.value = on
+                    if (on) triggerSingleDiscover()
                 }
 
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
-                    val mgr = p2pManager ?: return
-                    val ch = channel ?: return
-                    runCatching {
-                        mgr.requestPeers(ch) { peerList ->
-                            val now = System.currentTimeMillis()
-                            val mapped = peerList.deviceList.mapNotNull { device ->
-                                if (device.deviceAddress.isNullOrBlank()) return@mapNotNull null
-                                NearbyPeer(
-                                    token = "p2p_${device.deviceAddress}",
-                                    deviceName = device.deviceName.ifBlank { "অন্য Android ফোন" },
-                                    ip = "",
-                                    port = P2P_TCP_PORT,
-                                    mode = ConnectionMode.WIFI_DIRECT,
-                                    macAddress = device.deviceAddress,
-                                    lastSeenMs = now
-                                )
-                            }
-                            _peers.value = mapped
-                        }
-                    }
+                    pollPeersNow()
                 }
 
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
@@ -118,6 +101,45 @@ class WifiDirectRadarEngine(
     }
 
     @SuppressLint("MissingPermission")
+    private fun pollPeersNow() {
+        val mgr = p2pManager ?: return
+        val ch = channel ?: return
+        runCatching {
+            mgr.requestPeers(ch) { peerList ->
+                val now = System.currentTimeMillis()
+                val mapped = peerList.deviceList.mapNotNull { device ->
+                    if (device.deviceAddress.isNullOrBlank()) return@mapNotNull null
+                    NearbyPeer(
+                        token = "p2p_${device.deviceAddress}",
+                        deviceName = device.deviceName.ifBlank { "অন্য Android ফোন" },
+                        ip = "",
+                        port = P2P_TCP_PORT,
+                        mode = ConnectionMode.WIFI_DIRECT,
+                        macAddress = device.deviceAddress,
+                        lastSeenMs = now
+                    )
+                }
+                _peers.value = mapped
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun triggerSingleDiscover() {
+        val mgr = p2pManager ?: return
+        val ch = channel ?: return
+        if (!_isWifiEnabled.value || lastGroupFormed) return
+        runCatching {
+            mgr.discoverPeers(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    pollPeersNow()
+                }
+                override fun onFailure(reason: Int) {}
+            })
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     fun startDiscovery() {
         _isWifiEnabled.value = isWifiSwitchOn()
         val mgr = p2pManager ?: return
@@ -132,16 +154,12 @@ class WifiDirectRadarEngine(
         discoveryLoopJob = scope.launch {
             while (isActive) {
                 _isWifiEnabled.value = isWifiSwitchOn()
-                val ch = channel
-                if (ch != null && _isWifiEnabled.value && !lastGroupFormed) {
-                    runCatching {
-                        mgr.discoverPeers(ch, object : WifiP2pManager.ActionListener {
-                            override fun onSuccess() {}
-                            override fun onFailure(reason: Int) {}
-                        })
-                    }
+                if (_isWifiEnabled.value && !lastGroupFormed) {
+                    triggerSingleDiscover()
+                    delay(1_200L)
+                    pollPeersNow()
                 }
-                delay(10_000L)
+                delay(4_500L)
             }
         }
     }
@@ -172,13 +190,13 @@ class WifiDirectRadarEngine(
                     val msg = when (reason) {
                         WifiP2pManager.BUSY -> "Wi-Fi Direct ব্যস্ত আছে, ২ সেকেন্ড পর আবার ট্যাপ করুন।"
                         WifiP2pManager.P2P_UNSUPPORTED -> "এই ডিভাইসে Wi-Fi Direct সাপোর্ট করে না।"
-                        else -> "কানেকশন শুরু করা যায়নি (কোড: $reason)। Wi-Fi চালু আছে কিনা দেখুন।"
+                        else -> "কানেকশন শুরু করা যায়নি (কোড: $reason)। Wi-Fi ও লোকেশন অন আছে কিনা দেখুন।"
                     }
                     onFailed(msg)
                 }
             })
         } catch (_: SecurityException) {
-            onFailed("রাডার কানেক্টের জন্য Nearby Wi-Fi / লোকেশন পারমিশন দিন।")
+            onFailed("রাডার কানেক্টের জন্য Nearby Wi-Fi ও লোকেশন পারমিশন দিন।")
         } catch (e: Exception) {
             onFailed("Wi-Fi Direct ত্রুটি: ${e.message ?: "অজানা সমস্যা"}")
         }
@@ -190,9 +208,7 @@ class WifiDirectRadarEngine(
         val mgr = p2pManager
         val ch = channel
         if (mgr != null && ch != null) {
-            runCatching {
-                mgr.stopPeerDiscovery(ch, null)
-            }
+            runCatching { mgr.stopPeerDiscovery(ch, null) }
         }
     }
 
@@ -201,12 +217,8 @@ class WifiDirectRadarEngine(
         val mgr = p2pManager
         val ch = channel
         if (mgr != null && ch != null) {
-            runCatching {
-                mgr.cancelConnect(ch, null)
-            }
-            runCatching {
-                mgr.removeGroup(ch, null)
-            }
+            runCatching { mgr.cancelConnect(ch, null) }
+            runCatching { mgr.removeGroup(ch, null) }
         }
     }
 
@@ -230,7 +242,7 @@ class WifiDirectRadarEngine(
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(p2pReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                appContext.registerReceiver(p2pReceiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 appContext.registerReceiver(p2pReceiver, filter)
             }

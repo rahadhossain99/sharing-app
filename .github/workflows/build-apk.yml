@@ -62,14 +62,14 @@ jobs:
       - name: Rename Release APK
         run: |
           mkdir -p release_out
-          cp app/build/outputs/apk/release/app-release.apk release_out/Jholok-v3.0.0.apk
-          ls -lh release_out/Jholok-v3.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk release_out/Jholok-v4.0.0.apk
+          ls -lh release_out/Jholok-v4.0.0.apk
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v3.0.0
-          name: "Jholok v3.0.0 — সুপার-ফাস্ট অফলাইন QR শেয়ার"
+          tag_name: v4.0.0
+          name: "Jholok v4.0.0 — সুপার-ফাস্ট অফলাইন QR শেয়ার"
           make_latest: "true"
           fail_on_unmatched_files: true
-          files: release_out/Jholok-v3.0.0.apk
+          files: release_out/Jholok-v4.0.0.apk

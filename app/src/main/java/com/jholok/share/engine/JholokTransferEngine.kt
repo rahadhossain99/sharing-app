@@ -74,6 +74,7 @@ class JholokTransferEngine(
     val vault = TransferHistoryStore(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val radar = OfflineRadarDiscovery(appContext, scope)
+    private val nsdRadar = NsdRadarDiscovery(appContext)
     private val wifiDirect = WifiDirectRadarEngine(
         context = appContext,
         scope = scope,
@@ -122,14 +123,18 @@ class JholokTransferEngine(
         // Collect offline UDP radar peers
         scope.launch {
             combine(
+                nsdRadar.peers,
                 radar.peers,
                 wifiDirect.peers,
                 wifiDirect.isWifiEnabled
-            ) { lanPeers, p2pPeers, wifiOn ->
-                Triple(lanPeers, p2pPeers, wifiOn)
-            }.collect { (lanPeers, p2pPeers, wifiOn) ->
-                val lanNames = lanPeers.map { it.deviceName.lowercase() }.toSet()
-                val merged = lanPeers + p2pPeers.filter { it.deviceName.lowercase() !in lanNames }
+            ) { nsdPeers, udpPeers, p2pPeers, wifiOn ->
+                val byToken = LinkedHashMap<String, NearbyPeer>()
+                nsdPeers.forEach { byToken[it.token] = it }
+                udpPeers.forEach { if (it.token !in byToken) byToken[it.token] = it }
+                val lanNames = byToken.values.map { it.deviceName.lowercase() }.toSet()
+                val merged = byToken.values.toList() + p2pPeers.filter { it.deviceName.lowercase() !in lanNames }
+                merged to wifiOn
+            }.collect { (merged, wifiOn) ->
                 _state.update { it.copy(nearbyPeers = merged, isWifiEnabled = wifiOn) }
             }
         }
@@ -290,6 +295,7 @@ class JholokTransferEngine(
                                 mode = ConnectionMode.LAN
                             )
                         )
+                        nsdRadar.start(safeName, port, token)
                         launchAcceptLoop(server, safeName, token, ConnectionMode.LAN)
                     } catch (_: Exception) {
                         // Wi-Fi Direct radar remains active even if LAN socket bind fails
@@ -348,6 +354,7 @@ class JholokTransferEngine(
             sessionMutex.withLock {
                 if (_state.value.connectionState == ConnectionState.CONNECTED) return@withLock
                 radar.stop()
+        nsdRadar.stop()
                 safeCloseServer(serverSocket)
                 serverSocket = null
                 currentMode = ConnectionMode.WIFI_DIRECT
@@ -625,11 +632,17 @@ class JholokTransferEngine(
                     networkHelper.disconnectHotspotClient()
                     _state.update {
                         it.copy(
-                            connectionState = ConnectionState.ERROR,
+                            connectionState = ConnectionState.WAITING_FOR_SCAN,
                             connectedPeer = null,
                             errorMessage = e.message ?: "সংযোগ স্থাপন করা যায়নি। আবার চেষ্টা করুন।",
                             statusMessage = null
                         )
+                    }
+                    scope.launch {
+                        delay(350L)
+                        if (_state.value.connectionState != ConnectionState.CONNECTED) {
+                            startPureRadar(safeName)
+                        }
                     }
                 }
             }
@@ -765,6 +778,7 @@ class JholokTransferEngine(
                         safeCloseServer(server)
                         if (serverSocket === server) serverSocket = null
                         radar.stop()
+        nsdRadar.stop()
                         activateConnectedSessionLocked(client, inStream, outStream, peer)
                     }
                     break
@@ -1144,6 +1158,7 @@ class JholokTransferEngine(
         }
 
         radar.stop()
+        nsdRadar.stop()
         acceptJob?.cancel()
         acceptJob = null
         readerJob?.cancel()
@@ -1403,7 +1418,6 @@ class JholokTransferEngine(
         private const val PROGRESS_THROTTLE_NS = 100_000_000L
         private const val SPEED_RING_CAPACITY = 28
         private const val MAX_TEXT_DROPS = 40
-        private const val P2P_SHARED_TOKEN = "jholok-p2p-v1"
         private const val TOKEN_LENGTH = 8
     }
 }

@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jholok.share.model.AppTab
 import com.jholok.share.model.ConnectionState
@@ -104,6 +106,15 @@ fun JholokApp(
         }
     }
 
+    // Automatically refresh Triple-Layer Radar when returning from Wi-Fi panel or settings!
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (engineState.connectionState != ConnectionState.CONNECTED &&
+            engineState.connectionState != ConnectionState.CONNECTING
+        ) {
+            viewModel.refreshRadar()
+        }
+    }
+
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -126,6 +137,7 @@ fun JholokApp(
                 add(Manifest.permission.READ_MEDIA_VIDEO)
                 add(Manifest.permission.READ_MEDIA_AUDIO)
                 add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)

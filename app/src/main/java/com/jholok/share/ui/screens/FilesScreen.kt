@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.jholok.share.media.rememberAppIcon
+import com.jholok.share.media.rememberVideoThumbnail
 import com.jholok.share.model.FileCategory
 import com.jholok.share.model.FileSortOrder
 import com.jholok.share.model.PickableFile
@@ -62,6 +63,7 @@ import com.jholok.share.ui.theme.JholokRadii
 import com.jholok.share.ui.theme.connectedGroupShape
 import com.jholok.share.ui.theme.formatBytes
 import com.jholok.share.ui.theme.tabularNums
+import java.util.Locale
 
 @Composable
 fun FilesScreen(
@@ -119,7 +121,7 @@ fun FilesScreen(
                         color = colorScheme.onSurface
                     )
                     Text(
-                        text = if (isPeerConnected) "কানেক্টেড • বাছাই করে এক ট্যাপে পাঠান" else "ফাইল, ছবি ও APK বাছাই করুন",
+                        text = if (isPeerConnected) "কানেক্টেড • বাছাই করে এক ট্যাপে পাঠান" else "ফাইল, ছবি, ভিডিও ও APK বাছাই করুন",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -167,7 +169,7 @@ fun FilesScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("ফাইল বা অ্যাপ খুঁজুন…") },
+                    placeholder = { Text("ফাইল, ভিডিও বা অ্যাপ খুঁজুন…") },
                     leadingIcon = {
                         Icon(
                             imageVector = JholokIcons.Search,
@@ -191,7 +193,6 @@ fun FilesScreen(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Cycle Sort Order Chip
                 Surface(
                     shape = RoundedCornerShape(JholokRadii.Large),
                     color = colorScheme.surfaceContainerHigh,
@@ -219,7 +220,6 @@ fun FilesScreen(
                     }
                 }
 
-                // Select All Visible Button
                 Surface(
                     shape = RoundedCornerShape(JholokRadii.Large),
                     color = colorScheme.surfaceContainerHigh,
@@ -287,7 +287,6 @@ fun FilesScreen(
                 }
             }
 
-            // Sort indicator row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -314,7 +313,6 @@ fun FilesScreen(
                 }
             }
 
-            // Content Area
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = colorScheme.primary)
@@ -438,7 +436,7 @@ fun FilesScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isPeerConnected) "এখনই পাঠান" else "কানেক্ট করে পাঠান")
+                        Text(if (isPeerConnected) "এখনই পাঠান" else "রাডারে কানেক্ট করুন")
                     }
                 }
             }
@@ -468,28 +466,63 @@ private fun MediaGridTile(
             .expressivePress()
             .clickable { onClick() }
     ) {
-        AsyncImage(
-            model = file.uri,
-            contentDescription = file.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
         if (file.category == FileCategory.VIDEOS) {
+            // Native hardware-accelerated Android video thumbnail (fixes blank video grid!)
+            val videoThumb = rememberVideoThumbnail(file.uri)
+            if (videoThumb != null) {
+                Image(
+                    bitmap = videoThumb,
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = JholokIcons.Video,
+                        contentDescription = file.name,
+                        tint = colorScheme.primary.copy(alpha = 0.7f),
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+
+            // Duration + Size Pill at bottom of every video tile
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.68f),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
             ) {
+                val label = if (file.durationMs > 0L) {
+                    "${formatDuration(file.durationMs)} • ${formatBytes(file.sizeBytes)}"
+                } else {
+                    formatBytes(file.sizeBytes)
+                }
                 Text(
-                    text = formatBytes(file.sizeBytes),
+                    text = label,
                     style = MaterialTheme.typography.labelSmall.tabularNums(),
                     color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
+        } else {
+            AsyncImage(
+                model = file.uri,
+                contentDescription = file.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
         }
+
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -537,7 +570,6 @@ private fun FileListRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Real installed App Icon for APPS tab, crisp vector badge otherwise
             if (appIcon != null) {
                 Image(
                     bitmap = appIcon,
@@ -607,6 +639,18 @@ private fun FileListRow(
                 }
             }
         }
+    }
+}
+
+private fun formatDuration(durationMs: Long): String {
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+    } else {
+        String.format(Locale.US, "%d:%02d", mins, secs)
     }
 }
 
