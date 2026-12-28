@@ -54,6 +54,28 @@ class AppIconLoader private constructor(context: Context) {
         }
     }
 
+    suspend fun loadApkIcon(
+        apkPath: String,
+        sizePx: Int = DEFAULT_ICON_SIZE_PX
+    ): ImageBitmap? {
+        val key = "apk:$apkPath@$sizePx"
+        cache.get(key)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val info = packageManager.getPackageArchiveInfo(apkPath, 0) ?: return@runCatching null
+                val appInfo = info.applicationInfo ?: return@runCatching null
+                appInfo.sourceDir = apkPath
+                appInfo.publicSourceDir = apkPath
+                val drawable = appInfo.loadIcon(packageManager) ?: return@runCatching null
+                drawable.toCrispBitmap(sizePx).asImageBitmap()
+            }.getOrNull()?.also { cache.put(key, it) }
+        }
+    }
+
+    fun getCachedApkIcon(apkPath: String, sizePx: Int = DEFAULT_ICON_SIZE_PX): ImageBitmap? =
+        cache.get("apk:$apkPath@$sizePx")
+
     private fun Drawable.toCrispBitmap(sizePx: Int): Bitmap {
         val target = sizePx.coerceIn(32, 256)
         if (this is BitmapDrawable && bitmap != null && !bitmap.isRecycled) {
@@ -98,6 +120,27 @@ fun rememberAppIcon(
     LaunchedEffect(packageName, sizePx) {
         if (icon == null) {
             icon = loader.loadIcon(packageName, sizePx)
+        }
+    }
+
+    return icon
+}
+
+@Composable
+fun rememberApkIcon(
+    apkPath: String?,
+    sizePx: Int = AppIconLoader.DEFAULT_ICON_SIZE_PX
+): ImageBitmap? {
+    if (apkPath.isNullOrBlank()) return null
+    val context = LocalContext.current
+    val loader = remember(context) { AppIconLoader.getInstance(context) }
+    var icon by remember(apkPath, sizePx) {
+        mutableStateOf(loader.getCachedApkIcon(apkPath, sizePx))
+    }
+
+    LaunchedEffect(apkPath, sizePx) {
+        if (icon == null) {
+            icon = loader.loadApkIcon(apkPath, sizePx)
         }
     }
 

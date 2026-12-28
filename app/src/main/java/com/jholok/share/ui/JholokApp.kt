@@ -106,12 +106,12 @@ fun JholokApp(
         }
     }
 
-    // Automatically refresh Triple-Layer Radar when returning from Wi-Fi panel or settings!
+    // Ensure Dual-Radar is alive when returning from Wi-Fi panel or settings (without churning live sockets!)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (engineState.connectionState != ConnectionState.CONNECTED &&
             engineState.connectionState != ConnectionState.CONNECTING
         ) {
-            viewModel.refreshRadar()
+            viewModel.ensureRadarActive()
         }
     }
 
@@ -119,7 +119,7 @@ fun JholokApp(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshFiles()
-        viewModel.refreshRadar()
+        viewModel.ensureRadarActive()
     }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
@@ -208,6 +208,7 @@ fun JholokApp(
                             onOpenWifiPanel = { openWifiPanel() },
                             onRefreshRadar = { viewModel.refreshRadar() },
                             onConnectNearbyPeer = { peer -> viewModel.connectToNearbyPeer(peer) },
+                            onCancelConnect = { viewModel.cancelConnect() },
                             onAcceptIncoming = { viewModel.acceptIncomingConnection() },
                             onRejectIncoming = { viewModel.rejectIncomingConnection() },
                             onOpenTextDrop = { showTextDrop = true },
@@ -238,6 +239,8 @@ fun JholokApp(
                             snapshot = engineState,
                             hapticsEnabled = prefs.hapticsEnabled,
                             onOpenFile = { uri, mime -> viewModel.openReceivedFile(uri, mime) },
+                            onOpenGallery = { viewModel.openDeviceGallery() },
+                            onGoToFiles = { viewModel.selectTab(AppTab.FILES) },
                             onReshareItems = { items -> viewModel.reshareVaultItems(items) },
                             onRemoveItem = { id, del -> viewModel.removeVaultItem(id, del) },
                             onRemoveItems = { ids, del -> viewModel.removeVaultItems(ids, del) },

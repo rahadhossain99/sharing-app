@@ -68,7 +68,8 @@ import kotlin.coroutines.resumeWithException
 class JholokTransferEngine(
     context: Context,
     private val onConnectedSound: () -> Unit = {},
-    private val onTransferCompleteSound: () -> Unit = {}
+    private val onTransferCompleteSound: () -> Unit = {},
+    private val onIncomingRequestSound: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val networkHelper = NetworkHelper(appContext)
@@ -98,6 +99,9 @@ class JholokTransferEngine(
     private val speedRing = ArrayDeque<Long>(SPEED_RING_CAPACITY)
     private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
+    @Volatile private var localDeviceId: String = generateToken(10)
+    @Volatile private var activeLocalIp: String? = null
+    @Volatile private var activeLocalPort: Int = 0
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var activeSocket: Socket? = null
     @Volatile private var activeOut: DataOutputStream? = null
@@ -121,7 +125,7 @@ class JholokTransferEngine(
                 _state.update { it.copy(historyTransfers = records) }
             }
         }
-        // Collect offline UDP radar peers
+        // Collect & strictly deduplicate NSD + UDP LAN + Wi-Fi Direct peers (one row per physical phone!)
         scope.launch {
             combine(
                 nsdRadar.peers,
@@ -129,11 +133,45 @@ class JholokTransferEngine(
                 wifiDirect.peers,
                 wifiDirect.isWifiEnabled
             ) { nsdPeers, udpPeers, p2pPeers, wifiOn ->
+                val selfId = localDeviceId
+                val selfIp = activeLocalIp
+
+                // Step 1: Merge NSD + UDP keeping freshest entry per token (deviceId)
                 val byToken = LinkedHashMap<String, NearbyPeer>()
-                nsdPeers.forEach { byToken[it.token] = it }
-                udpPeers.forEach { if (it.token !in byToken) byToken[it.token] = it }
-                val lanNames = byToken.values.map { it.deviceName.lowercase() }.toSet()
-                val merged = byToken.values.toList() + p2pPeers.filter { it.deviceName.lowercase() !in lanNames }
+                (nsdPeers + udpPeers).forEach { peer ->
+                    if (peer.token == selfId) return@forEach
+                    if (!selfIp.isNullOrBlank() && peer.ip == selfIp) return@forEach
+                    val existing = byToken[peer.token]
+                    if (existing == null || peer.lastSeenMs >= existing.lastSeenMs) {
+                        byToken[peer.token] = peer
+                    }
+                }
+
+                // Step 2: Further deduplicate LAN peers by IP keeping freshest entry
+                // (prevents duplicate cards if a peer runs an older build or rotates its token!)
+                val byIp = LinkedHashMap<String, NearbyPeer>()
+                byToken.values.forEach { peer ->
+                    val key = peer.ip.ifBlank { peer.token }
+                    val existing = byIp[key]
+                    if (existing == null || peer.lastSeenMs >= existing.lastSeenMs) {
+                        byIp[key] = peer
+                    }
+                }
+
+                // Step 3: Add Wi-Fi Direct peers only if not already seen on LAN or duplicate MAC/name
+                val lanNames = byIp.values.map { it.deviceName.trim().lowercase() }.toSet()
+                val seenP2p = HashSet<String>()
+                val uniqueP2p = p2pPeers.filter { peer ->
+                    val normName = peer.deviceName.trim().lowercase()
+                    val macKey = peer.macAddress?.lowercase().orEmpty().ifBlank { normName }
+                    if (normName in lanNames) return@filter false
+                    if (!seenP2p.add(macKey)) return@filter false
+                    true
+                }
+
+                // Stable sort by display name so rows don't jump around while tapping
+                val merged = (byIp.values + uniqueP2p)
+                    .sortedWith(compareBy<NearbyPeer> { it.mode != ConnectionMode.LAN }.thenBy { it.deviceName.lowercase() })
                 merged to wifiOn
             }.collect { (merged, wifiOn) ->
                 _state.update { it.copy(nearbyPeers = merged, isWifiEnabled = wifiOn) }
@@ -168,18 +206,27 @@ class JholokTransferEngine(
         chunkSizeBytes = bytes.coerceIn(256 * 1024, 2 * 1024 * 1024)
     }
 
+    fun setLocalDeviceId(id: String) {
+        val clean = id.trim()
+        if (clean.isNotEmpty()) localDeviceId = clean
+    }
+
     fun updateDeviceName(name: String) {
         val safeName = name.trim().ifEmpty { Build.MODEL ?: "Android" }
         _state.update { snapshot ->
             val updatedQr = snapshot.localQrPayload?.copy(deviceName = safeName)
-            if (updatedQr != null) {
+            val ip = updatedQr?.ip ?: activeLocalIp
+            val port = updatedQr?.port ?: activeLocalPort
+            val token = updatedQr?.token ?: localDeviceId
+            val mode = updatedQr?.mode ?: ConnectionMode.LAN
+            if (!ip.isNullOrBlank() && port > 0) {
                 radar.updateBeacon(
                     OfflineRadarDiscovery.AdvertisedBeacon(
                         deviceName = safeName,
-                        ip = updatedQr.ip,
-                        tcpPort = updatedQr.port,
-                        token = updatedQr.token,
-                        mode = updatedQr.mode
+                        ip = ip,
+                        tcpPort = port,
+                        token = token,
+                        mode = mode
                     )
                 )
             }
@@ -260,18 +307,47 @@ class JholokTransferEngine(
         }
     }
 
+    /**
+     * Only starts radar if it is not already healthy (prevents killing live sockets & churning tokens on ON_RESUME).
+     */
+    fun ensureRadarActive(deviceName: String) {
+        val safeName = deviceName.trim().ifEmpty { Build.MODEL ?: "Android" }
+        val snap = _state.value
+        if (snap.connectionState == ConnectionState.CONNECTED ||
+            snap.connectionState == ConnectionState.CONNECTING
+        ) return
+        val currentServer = serverSocket
+        val localIp = networkHelper.getLocalIpv4Address()
+        val lanHealthy = currentServer != null && !currentServer.isClosed && localIp == activeLocalIp
+        if (snap.connectionState == ConnectionState.WAITING_FOR_SCAN && lanHealthy) {
+            return
+        }
+        startPureRadar(safeName)
+    }
+
+    fun cancelOutgoingConnect(deviceName: String) {
+        val safeName = deviceName.trim().ifEmpty { Build.MODEL ?: "Android" }
+        connectJob?.cancel()
+        scope.launch {
+            sessionMutex.withLock {
+                teardownLocked(sendDisconnectFrame = false)
+                startPureRadarLocked(safeName, preserveError = false)
+            }
+        }
+    }
+
     fun startPureRadar(deviceName: String) {
         val safeName = deviceName.trim().ifEmpty { Build.MODEL ?: "Android" }
         connectJob?.cancel()
         scope.launch {
             sessionMutex.withLock {
                 teardownLocked(sendDisconnectFrame = false)
-                startPureRadarLocked(safeName)
+                startPureRadarLocked(safeName, preserveError = false)
             }
         }
     }
 
-    private fun startPureRadarLocked(safeName: String) {
+    private fun startPureRadarLocked(safeName: String, preserveError: Boolean = false) {
         val wifiOn = wifiDirect.isWifiSwitchOn()
         _state.update {
             it.copy(
@@ -281,25 +357,23 @@ class JholokTransferEngine(
                 connectedPeer = null,
                 isWifiEnabled = wifiOn,
                 statusMessage = if (wifiOn) "অটো অফলাইন রাডার চালু আছে…" else null,
-                errorMessage = null
+                errorMessage = if (preserveError) it.errorMessage else null
             )
         }
 
         // Always start Wi-Fi Direct Radar (works even without any Wi-Fi router!)
         wifiDirect.startDiscovery()
 
-        // Also start fast LAN TCP + UDP Radar if a local Wi-Fi/Hotspot IP is present
+        // Also start fast LAN TCP + UDP/mDNS Radar if a local Wi-Fi/Hotspot IP is present
         val localIp = networkHelper.getLocalIpv4Address()
         if (!localIp.isNullOrBlank()) {
             try {
-                val server = ServerSocket().apply {
-                    reuseAddress = true
-                    receiveBufferSize = SOCKET_BUFFER_BYTES
-                    bind(InetSocketAddress(0))
-                }
+                val server = openPreferredLanServer()
                 serverSocket = server
                 val port = server.localPort
-                val token = generateToken(TOKEN_LENGTH)
+                val token = localDeviceId
+                activeLocalIp = localIp
+                activeLocalPort = port
                 currentMode = ConnectionMode.LAN
                 radar.start(
                     OfflineRadarDiscovery.AdvertisedBeacon(
@@ -313,7 +387,28 @@ class JholokTransferEngine(
                 nsdRadar.start(safeName, port, token)
                 launchAcceptLoop(server, safeName, token, ConnectionMode.LAN)
             } catch (_: Exception) {
+                activeLocalIp = null
+                activeLocalPort = 0
                 // Wi-Fi Direct radar remains active even if LAN socket bind fails
+            }
+        } else {
+            activeLocalIp = null
+            activeLocalPort = 0
+        }
+    }
+
+    private fun openPreferredLanServer(): ServerSocket {
+        return try {
+            ServerSocket().apply {
+                reuseAddress = true
+                receiveBufferSize = SOCKET_BUFFER_BYTES
+                bind(InetSocketAddress(PREFERRED_LAN_PORT))
+            }
+        } catch (_: Exception) {
+            ServerSocket().apply {
+                reuseAddress = true
+                receiveBufferSize = SOCKET_BUFFER_BYTES
+                bind(InetSocketAddress(0))
             }
         }
     }
@@ -599,7 +694,7 @@ class JholokTransferEngine(
                         statusMessage = if (payload.mode == ConnectionMode.HOTSPOT) {
                             "${payload.deviceName}-এর অফলাইন হটস্পটে যুক্ত হচ্ছে…"
                         } else {
-                            "${payload.deviceName}-এর সাথে বিদ্যুতের গতিতে যুক্ত হচ্ছে…"
+                            "${payload.deviceName}-এ কানেকশন রিকোয়েস্ট পাঠানো হয়েছে — ওই ফোনে গ্রহণ করুন"
                         },
                         errorMessage = null
                     )
@@ -615,6 +710,7 @@ class JholokTransferEngine(
 
                     val socket = openClientSocket(payload.ip, payload.port, network)
                     configureSocket(socket)
+                    runCatching { socket.soTimeout = CONNECT_WAIT_APPROVAL_MS }
 
                     val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), STREAM_BUFFER_BYTES))
                     val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), STREAM_BUFFER_BYTES))
@@ -625,7 +721,7 @@ class JholokTransferEngine(
                     val frameType = inStream.readByte().toInt()
                     if (magic != PROTOCOL_MAGIC || frameType != FRAME_HELLO_ACK) {
                         safeCloseSocket(socket)
-                        throw IOException("ডিভাইস ভেরিফিকেশন ব্যর্থ হয়েছে।")
+                        throw IOException("ডিভাইস ভেরিফিকেশন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।")
                     }
                     val accepted = inStream.readBoolean()
                     val peerName = inStream.readUTF()
@@ -633,6 +729,7 @@ class JholokTransferEngine(
                         safeCloseSocket(socket)
                         throw IOException("অন্য ফোন কানেকশন অনুরোধটি গ্রহণ করেনি বা সময় শেষ হয়েছে।")
                     }
+                    runCatching { socket.soTimeout = 0 }
 
                     val peer = PeerInfo(
                         deviceName = peerName.ifBlank { payload.deviceName },
@@ -644,20 +741,20 @@ class JholokTransferEngine(
                     throw ce
                 } catch (e: Exception) {
                     networkHelper.disconnectHotspotClient()
+                    val friendlyError = when {
+                        e is java.net.SocketTimeoutException -> "অন্য ফোন থেকে কোনো সাড়া পাওয়া যায়নি। ওই ফোনে ঝলক খোলা আছে কিনা দেখুন।"
+                        e is java.net.ConnectException -> "${payload.deviceName}-এ কানেক্ট করা যায়নি। রাডার রিফ্রেশ করে আবার চেষ্টা করুন।"
+                        else -> e.message ?: "সংযোগ স্থাপন করা যায়নি। আবার চেষ্টা করুন।"
+                    }
                     _state.update {
                         it.copy(
                             connectionState = ConnectionState.WAITING_FOR_SCAN,
                             connectedPeer = null,
-                            errorMessage = e.message ?: "সংযোগ স্থাপন করা যায়নি। আবার চেষ্টা করুন।",
+                            errorMessage = friendlyError,
                             statusMessage = null
                         )
                     }
-                    scope.launch {
-                        delay(350L)
-                        if (_state.value.connectionState != ConnectionState.CONNECTED) {
-                            startPureRadar(safeName)
-                        }
-                    }
+                    startPureRadarLocked(safeName, preserveError = true)
                 }
             }
         }
@@ -792,25 +889,30 @@ class JholokTransferEngine(
                     val peerIp = client.inetAddress?.hostAddress ?: "Peer"
                     val tokenValid = clientToken == expectedToken
 
-                    val approved = if (!tokenValid) {
-                        false
-                    } else if (mode == ConnectionMode.LAN || mode == ConnectionMode.WIFI_DIRECT) {
-                        val deferred = CompletableDeferred<Boolean>()
-                        pendingApproval?.complete(false)
-                        pendingApproval = deferred
-                        _state.update {
-                            it.copy(
-                                incomingRequest = IncomingConnectionRequest(
-                                    deviceName = peerName.ifBlank { "অন্য ফোন" },
-                                    ipAddress = peerIp,
-                                    mode = mode
+                    val approved = if (mode == ConnectionMode.LAN || mode == ConnectionMode.WIFI_DIRECT) {
+                        if (clientToken.isBlank()) {
+                            false
+                        } else {
+                            val deferred = CompletableDeferred<Boolean>()
+                            pendingApproval?.complete(false)
+                            pendingApproval = deferred
+                            _state.update {
+                                it.copy(
+                                    incomingRequest = IncomingConnectionRequest(
+                                        deviceName = peerName.ifBlank { "অন্য ফোন" },
+                                        ipAddress = peerIp,
+                                        mode = mode
+                                    )
                                 )
-                            )
+                            }
+                            onIncomingRequestSound()
+                            val decision = withTimeoutOrNull(35_000L) { deferred.await() } ?: false
+                            pendingApproval = null
+                            _state.update { it.copy(incomingRequest = null) }
+                            decision
                         }
-                        val decision = withTimeoutOrNull(35_000L) { deferred.await() } ?: false
-                        pendingApproval = null
-                        _state.update { it.copy(incomingRequest = null) }
-                        decision
+                    } else if (!tokenValid) {
+                        false
                     } else {
                         true
                     }
@@ -1310,6 +1412,8 @@ class JholokTransferEngine(
 
         safeCloseServer(serverSocket)
         serverSocket = null
+        activeLocalIp = null
+        activeLocalPort = 0
 
         val leftover = _state.value.activeTransfers
         if (leftover.isNotEmpty()) {
@@ -1608,7 +1712,9 @@ class JholokTransferEngine(
         private const val MAX_CHUNK_BYTES = 4 * 1024 * 1024
         private const val MAX_UTF8_FRAME_BYTES = 65_535
         private const val TRAFFIC_CLASS_LOW_DELAY = 0x10
+        private const val PREFERRED_LAN_PORT = 49224
         private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val CONNECT_WAIT_APPROVAL_MS = 40_000
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val PROGRESS_THROTTLE_NS = 100_000_000L
         private const val SPEED_RING_CAPACITY = 28

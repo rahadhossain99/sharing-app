@@ -412,4 +412,23 @@ object JholokIcons {
             }
         }
     }
+
+    val Play: ImageVector by lazy {
+        icon("Play") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8f, 5.5f)
+                lineTo(19f, 12f)
+                lineTo(8f, 18.5f)
+                close()
+            }
+        }
+    }
+
+    val Gallery: ImageVector by lazy {
+        strokeIcon("Gallery") {
+            moveTo(3.5f, 6f); lineTo(17.5f, 6f); lineTo(17.5f, 18f); lineTo(3.5f, 18f); close()
+            moveTo(6.5f, 21f); lineTo(20.5f, 21f); lineTo(20.5f, 9f)
+            moveTo(4f, 15.5f); lineTo(8.5f, 11.2f); lineTo(12.2f, 14.6f); lineTo(14.5f, 12.6f); lineTo(17f, 15.2f)
+        }
+    }
 }

@@ -43,7 +43,8 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
     private val transferEngine = JholokTransferEngine(
         context = application,
         onConnectedSound = { soundFeedback.playConnectChime() },
-        onTransferCompleteSound = { soundFeedback.playTransferCompleteChord() }
+        onTransferCompleteSound = { soundFeedback.playTransferCompleteChord() },
+        onIncomingRequestSound = { soundFeedback.playScanBeep() }
     )
 
     val engineState: StateFlow<EngineSnapshot> = transferEngine.state
@@ -77,6 +78,7 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         val p = prefs.value
+        transferEngine.setLocalDeviceId(prefsStore.getOrCreateDeviceId())
         transferEngine.setAutoSaveToGallery(p.autoSaveToGallery)
         transferEngine.setChunkSizeBytes(p.chunkSizeBytes)
         transferEngine.updateDeviceName(p.deviceName)
@@ -173,8 +175,38 @@ class JholokViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun ensureRadarActive() {
+        transferEngine.ensureRadarActive(prefs.value.deviceName)
+    }
+
     fun refreshRadar() {
         transferEngine.startPureRadar(prefs.value.deviceName)
+    }
+
+    fun cancelConnect() {
+        transferEngine.cancelOutgoingConnect(prefs.value.deviceName)
+        _toastMessage.value = "কানেকশন অনুরোধ বাতিল করা হয়েছে"
+    }
+
+    fun openDeviceGallery() {
+        val app = getApplication<Application>()
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        for (intent in candidates) {
+            val opened = runCatching {
+                app.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (opened) return
+        }
+        _toastMessage.value = "গ্যালারি অ্যাপ পাওয়া যায়নি"
     }
 
     fun startHosting(useHotspot: Boolean = prefs.value.preferHotspotOffline) {

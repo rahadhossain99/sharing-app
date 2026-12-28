@@ -34,13 +34,15 @@ class NsdRadarDiscovery(context: Context) {
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val activeServiceCallbacks = HashSet<Any>()
 
+    private val serviceNameToToken = ConcurrentHashMap<String, String>()
+
     fun start(deviceName: String, tcpPort: Int, token: String) {
         stop()
         val mgr = nsdManager ?: return
         selfToken = token
 
-        // 1. Register our own Jholok service on local mDNS
-        val safeServiceName = "Jholok_${token.take(6)}"
+        // 1. Register our own Jholok service on local mDNS with stable name per device
+        val safeServiceName = "Jholok_${token.take(8)}"
         val serviceInfo = NsdServiceInfo().apply {
             serviceName = safeServiceName
             serviceType = SERVICE_TYPE
@@ -78,7 +80,13 @@ class NsdRadarDiscovery(context: Context) {
             }
 
             override fun onServiceLost(service: NsdServiceInfo) {
-                if (peersMap.remove(service.serviceName) != null) {
+                val mappedTok = serviceNameToToken.remove(service.serviceName)
+                val removed = if (mappedTok != null) {
+                    peersMap.remove(mappedTok) != null
+                } else {
+                    peersMap.remove(service.serviceName) != null
+                }
+                if (removed) {
                     publishPeers()
                 }
             }
@@ -164,13 +172,17 @@ class NsdRadarDiscovery(context: Context) {
 
         if (info.port !in 1..65535) return
 
-        peersMap[info.serviceName] = NearbyPeer(
+        val now = System.currentTimeMillis()
+        // Remove any older duplicate entry with the same IP (e.g., stale mDNS registration)
+        peersMap.entries.removeIf { (k, existing) -> k != token && existing.ip == ip }
+        serviceNameToToken[info.serviceName] = token
+        peersMap[token] = NearbyPeer(
             token = token,
             deviceName = deviceName,
             ip = ip,
             port = info.port,
             mode = ConnectionMode.LAN,
-            lastSeenMs = System.currentTimeMillis()
+            lastSeenMs = now
         )
         publishPeers()
     }
@@ -199,6 +211,7 @@ class NsdRadarDiscovery(context: Context) {
         discoveryListener = null
         registrationListener = null
         registeredServiceName = null
+        serviceNameToToken.clear()
         peersMap.clear()
         _peers.value = emptyList()
     }

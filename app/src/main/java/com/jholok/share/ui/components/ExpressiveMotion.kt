@@ -141,6 +141,9 @@ fun LiveSpeedSparkline(
 @Composable
 fun RadarPulseRings(
     color: Color,
+    isScanning: Boolean = true,
+    isConnecting: Boolean = false,
+    peerCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "radarPulse")
@@ -148,31 +151,97 @@ fun RadarPulseRings(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = if (isConnecting) 1250 else 2200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "radarCycle"
+    )
+    val sweepAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isConnecting) 1600 else 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "radarSweep"
     )
 
     Canvas(modifier = modifier) {
         if (size.minDimension <= 0f) return@Canvas
         val center = Offset(size.width / 2f, size.height / 2f)
         val maxRadius = size.minDimension / 2f
-        val ringCount = 3
 
-        repeat(ringCount) { index ->
-            val phase = (progress + index.toFloat() / ringCount) % 1f
-            val eased = FastOutSlowInEasing.transform(phase)
-            val radius = maxRadius * (0.20f + 0.80f * eased)
-            val alpha = (1f - eased).coerceIn(0f, 1f) * 0.45f
-            drawCircle(
-                color = color.copy(alpha = alpha),
-                radius = radius,
-                center = center,
-                style = Stroke(width = 2.dp.toPx())
+        // Static subtle guide rings for spatial depth
+        drawCircle(
+            color = color.copy(alpha = 0.08f),
+            radius = maxRadius * 0.96f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(
+            color = color.copy(alpha = 0.11f),
+            radius = maxRadius * 0.64f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Smooth rotating sweep cone when Wi-Fi / Radar is active
+        if (isScanning || isConnecting) {
+            val sweepRadius = maxRadius * 0.95f
+            val arcTopLeft = Offset(center.x - sweepRadius, center.y - sweepRadius)
+            val arcSize = androidx.compose.ui.geometry.Size(sweepRadius * 2f, sweepRadius * 2f)
+            drawArc(
+                brush = Brush.sweepGradient(
+                    0.0f to Color.Transparent,
+                    0.72f to Color.Transparent,
+                    0.95f to color.copy(alpha = if (isConnecting) 0.24f else 0.16f),
+                    1.0f to color.copy(alpha = if (isConnecting) 0.34f else 0.22f),
+                    center = center
+                ),
+                startAngle = sweepAngle - 90f,
+                sweepAngle = 72f,
+                useCenter = true,
+                topLeft = arcTopLeft,
+                size = arcSize
             )
         }
-        drawCircle(color = color.copy(alpha = 0.16f), radius = maxRadius * 0.20f, center = center)
+
+        // Expanding concentric pulse rings
+        val ringCount = 3
+        if (isScanning || isConnecting) {
+            repeat(ringCount) { index ->
+                val phase = (progress + index.toFloat() / ringCount) % 1f
+                val eased = FastOutSlowInEasing.transform(phase)
+                val radius = maxRadius * (0.20f + 0.78f * eased)
+                val alpha = (1f - eased).coerceIn(0f, 1f) * if (isConnecting) 0.55f else 0.42f
+                drawCircle(
+                    color = color.copy(alpha = alpha),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+        }
+
+        // Live orbiting peer blip dots on the radar rings
+        val blipCount = peerCount.coerceIn(0, 6)
+        if (blipCount > 0 && isScanning) {
+            val angles = floatArrayOf(35f, 145f, 225f, 305f, 90f, 270f)
+            val radii = floatArrayOf(0.58f, 0.72f, 0.54f, 0.78f, 0.65f, 0.68f)
+            for (i in 0 until blipCount) {
+                val rad = Math.toRadians((angles[i] + sweepAngle * 0.08f).toDouble())
+                val dist = maxRadius * radii[i]
+                val bx = center.x + (kotlin.math.cos(rad) * dist).toFloat()
+                val by = center.y + (kotlin.math.sin(rad) * dist).toFloat()
+                val pulse = 0.65f + 0.35f * kotlin.math.sin((progress * 2f * Math.PI + i * 1.1).toDouble()).toFloat()
+                drawCircle(color = color.copy(alpha = 0.22f * pulse), radius = 9.dp.toPx(), center = Offset(bx, by))
+                drawCircle(color = color, radius = 4.2.dp.toPx(), center = Offset(bx, by))
+            }
+        }
+
+        // Core center beacon dot
+        drawCircle(color = color.copy(alpha = 0.16f), radius = maxRadius * 0.21f, center = center)
+        drawCircle(color = color.copy(alpha = 0.28f), radius = maxRadius * 0.14f, center = center)
         drawCircle(color = color, radius = maxRadius * 0.09f, center = center)
     }
 }

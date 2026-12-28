@@ -199,10 +199,11 @@ class OfflineRadarDiscovery(
     private fun handleIncomingPacket(packet: DatagramPacket) {
         val jsonStr = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
         val peer = decodeBeacon(jsonStr, packet.address?.hostAddress) ?: return
-        val selfToken = advertisedState?.token
-        if (peer.token == selfToken) return
-        if (peer.ip == advertisedState?.ip && peer.port == advertisedState?.tcpPort) return
+        val self = advertisedState
+        if (peer.token == self?.token) return
+        if (self != null && peer.ip == self.ip) return
 
+        peersMap.entries.removeIf { (k, existing) -> k != peer.token && existing.ip == peer.ip }
         peersMap[peer.token] = peer
         publishPeers()
     }

@@ -49,8 +49,21 @@ class PrefsStore(context: Context) {
             .apply()
     }
 
+    fun getOrCreateDeviceId(): String {
+        val existing = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+        if (existing != null) return existing
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rnd = java.security.SecureRandom()
+        val created = buildString(10) {
+            repeat(10) { append(chars[rnd.nextInt(chars.length)]) }
+        }
+        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        return created
+    }
+
     private companion object {
         const val PREFS_NAME = "jholok_share_prefs_v2"
+        const val KEY_DEVICE_ID = "stable_device_id"
         const val KEY_PALETTE = "palette_id"
         const val KEY_DARK_MODE = "dark_mode"
         const val KEY_DEVICE_NAME = "device_name"
